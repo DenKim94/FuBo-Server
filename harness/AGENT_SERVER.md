@@ -12,7 +12,7 @@
 > dort noch aus.** Am 04.10.2026 um die Bestätigung der Namensänderung per E-Mail-PIN (A22)
 > ergänzt, am 18.10.2026 um den automatischen Wechsel auf `ABGESAGT` bei unterschrittener
 > Mindestzahl (A18); am 22.10.2026 um die Teilnahmeprüfung am Team-Generator und die Trennung von
-> Veraltet-Kennzeichen und Kontingent (A15, `V016`) sowie um das Restkontingent in der Termin-Einzelansicht und um die Durchmischung neuer Läufe (Band um das Optimum, A15) sowie um die Berechtigung zum Erfassen eines Ergebnisses (A21) erweitert; am 03.11.2026 um den Springer (A20b, `V017`) und den Ausgleich je Kategorie (Engpass vor Summe, A20a). Jede Regel steht hier mit dem *einen* Grund, der sie trägt – wer
+> Veraltet-Kennzeichen und Kontingent (A15, `V016`) sowie um das Restkontingent in der Termin-Einzelansicht und um die Durchmischung neuer Läufe (Band um das Optimum, A15) sowie um die Berechtigung zum Erfassen eines Ergebnisses (A21) erweitert; am 03.11.2026 um den Springer (A20b, `V017`) und den Ausgleich je Kategorie (Engpass vor Summe, A20a); am 28.11.2026 um die Regel, dass eine Absage aus der Besetzung das Kontingent öffnet (A15). Jede Regel steht hier mit dem *einen* Grund, der sie trägt – wer
 > sie ändern will, muss den Grund entkräften, nicht die Zeile löschen. **Vorfälle, Daten und
 > ausführliche Herleitungen stehen nicht mehr hier**, sondern in `CONTEXT_HANDOFF_SERVER.md`
 > (6.2 Festlegungen, 6.3 Fallstricke), in `harness/tmp/S<n>_UMSETZUNG.md` und in
@@ -119,8 +119,11 @@ Ergänzungen des Entwicklers sind als *Ergänzung* gekennzeichnet.
 - **A15** Kontingent je Nutzer und Spieltag; neuer Seed je Lauf; bestehende Einteilungen bei
   Teilnehmeränderung als veraltet gekennzeichnet. **Seit dem 22.10.2026 zwei Zähler:** Das
   *Kontingent* öffnet sich ausschliesslich über `kontingent_version` – **neue Zusage, Änderung
-  eines Skillwerts und Änderung einer Gast-Stufe, nie eine Absage**; das *Veraltet-Kennzeichen*
-  hängt weiter an `teilnehmer_version` (jede Änderung am Kreis).
+  eines Skillwerts, Änderung einer Gast-Stufe und, seit dem 28.11.2026, eine Absage aus der
+  Besetzung** (Position bis `max_teilnehmer`; die Absage eines Wartenden öffnet nicht); das
+  *Veraltet-Kennzeichen* hängt weiter an `teilnehmer_version` (jede Änderung am Kreis).
+  Massgeblich für das Kontingent ist damit die **Besetzung** (Entscheidung des Entwicklers vom
+  28.11.2026), Regeln unter „Teilnehmer-Version und Kontingent-Version".
   - **Wer generieren darf: der Admin und Teilnehmer mit Zusage an genau diesem Termin** (Spieler
     wie Gast; Wartende zählen, sie haben zugesagt). Alle anderen: `403 KEINE_ZUSAGE`. Die Regel
     hängt an Termindaten und steht im Dienst (`TeamGenerierungService#pruefeBerechtigung`), nicht
@@ -482,10 +485,11 @@ nicht mehr nur „liegt sie unter `/admin/`?".
    Absage für einen Gast (`GAST_ABGESAGT`, seit 24.10.2026, mit `gastName`, Entität Termin). Beide
    sind Eingriffe des Admins in die Angaben eines anderen und müssen nachvollziehbar bleiben.
    `AuditAktion` hat damit 32 Werte.
-8. **Sperren nimmt die Zusagen künftiger, geplanter Termine zurück – erst die Version
-   erhöhen, dann die Zusage.** `teilnehmerVersionErhoehenFuerSpieler` (nur `teilnehmer_version`:
-   ein Weggang ist eine Absage und öffnet das Kontingent nicht) sucht über
-   `EXISTS (… AND tn.zusage)`; falsch herum ist der Code lauffähig und **wirkungslos**.
+8. **Sperren nimmt die Zusagen künftiger, geplanter Termine zurück – erst die Zähler
+   erhöhen, dann die Zusage.** `versionenErhoehenFuerSperrung` (ein Weggang ist eine Absage:
+   `teilnehmer_version` überall, `kontingent_version` je Termin nur dort, wo das Profil in der
+   Besetzung stand, 28.11.2026) sucht über `EXISTS (… AND tn.zusage)` und bestimmt dort die
+   Position; falsch herum ist der Code lauffähig und **wirkungslos**.
    Beide Schritte mit derselben Uhrzeit, sonst könnte ein Termin dazwischen die Grenze
    „künftig" überschreiten. Die Zahl geht in den bestehenden `PROFIL_BLOCKIERT`-Eintrag –
    es ist eine Folge des Sperrens, keine eigene Handlung. **In den Absagen erscheinen diese Zeilen
@@ -502,14 +506,17 @@ nicht mehr nur „liegt sie unter `/admin/`?".
     wird zeichengenau verglichen. Der Vorgang:
     - **Prüfreihenfolge:** unbekannter Termin `404` → `pruefeOffen` `409 TERMIN_GESCHLOSSEN` →
       keine Gast-Teilnahme `404` (Text „Für diesen Termin liegt keine Zusage dieses Gastes vor.").
-    - **Idempotenz entscheidet die SQL-Anweisung** (CTE `ziel`/`geaendert`, `AND tn.zusage` am
-      UPDATE-Ziel): `ABGESAGT`, `BEREITS_ABGESAGT` oder `KEINE_TEILNAHME`. Nur bei `ABGESAGT` steigt
-      der Zähler und entsteht ein Protokolleintrag; unter READ COMMITTED wird die Bedingung nach
-      dem Warten neu geprüft, zwei gleichzeitige Absagen zählen also einmal.
-    - **Nur `teilnehmer_version`**, nie `kontingent_version` (eine Absage öffnet das Kontingent
-      nicht). Der Termin wird nativ gelesen (`findeEintrag`), nicht als verwaltete Entity – die
-      Zähler-UPDATEs erhöhen `termin.version`, eine geladene Entity führte zu einem
-      Optimistic-Lock-Fehler.
+    - **Idempotenz entscheidet die SQL-Anweisung** (CTE `reihe`/`ziel`/`geaendert`, `AND tn.zusage`
+      am UPDATE-Ziel): `ABGESAGT_AUS_BESETZUNG`, `ABGESAGT_WARTEND`, `BEREITS_ABGESAGT` oder
+      `KEINE_TEILNAHME`. Nur bei den beiden `ABGESAGT_*` steigen Zähler und entsteht ein
+      Protokolleintrag; unter READ COMMITTED wird die Bedingung nach dem Warten neu geprüft, zwei
+      gleichzeitige Absagen zählen also einmal.
+    - **`teilnehmer_version` immer, `kontingent_version` nur aus der Besetzung** (28.11.2026) –
+      dieselbe Regel wie bei der eigenen Absage. **Zwei Enumwerte statt eines Wahrheitswerts an
+      `ABGESAGT`:** Ein Wert, der nur bei einem von drei Ausgängen etwas bedeutet, wäre bei den
+      anderen beliebig; mit zwei Konstanten bleibt der `switch` vollständig. Der Termin wird nativ
+      gelesen (`findeEintrag`), nicht als verwaltete Entity – die Zähler-UPDATEs erhöhen
+      `termin.version`, eine geladene Entity führte zu einem Optimistic-Lock-Fehler.
     - **`zusage = false`, Stufe und `gemeldet_am` bleiben;** `SQL_RUECKMELDUNG_GAST` wird nicht
       wiederverwendet (er überschriebe die Stufe und könnte Zeilen anlegen).
     - **Gastsitzung und Gastplatz bleiben unberührt.** Keine Push-Nachricht (es gibt nur die zwei
@@ -520,18 +527,47 @@ nicht mehr nur „liegt sie unter `/admin/`?".
 Je Termin **zwei** Zähler, die bei Teilnehmeränderungen transaktional steigen (`V016`, 22.10.2026).
 Vorher war es einer, und der erledigte zwei Aufgaben: Er kennzeichnete eine Einteilung als veraltet
 *und* stand im Schlüssel des Kontingents. **Folge war, dass jede Absage allen anderen einen
-weiteren Lauf verschaffte** – obwohl eine Absage den Kreis nur verkleinert und keinen Grund für
-eine erneute Einteilung liefert. Zwei Aufgaben mit verschiedenen Auslösern brauchen zwei Zähler.
+weiteren Lauf verschaffte**, auch die eines Wartenden. Zwei Aufgaben mit verschiedenen Auslösern
+brauchen zwei Zähler.
+
+**Massgeblich für `kontingent_version` ist die Besetzung (Entscheidung vom 28.11.2026).** Vom
+22.10. bis zum 28.11.2026 öffnete gar keine Absage das Kontingent. Gemeldeter Fall: neun Zusagen bei
+acht Plätzen, Teams eingeteilt, ein Gast fällt weg – die Einteilung ist veraltet, ein Wartender
+rückt nach, aber niemand kann neu generieren. Die Regel trägt drei Gründe: Der alte Schutz war
+umgehbar (ab- und wieder zusagen gilt als neue Zusage), wer das tut, verliert seinen Platz in der
+Warteschlange (`gemeldet_am` neu), und Hinweis „veraltet" im Client und Kontingent folgen jetzt
+derselben Regel. **In der Besetzung** steht eine Zusage auf einer Position bis `max_teilnehmer`.
 
 | Ereignis | `teilnehmer_version` (veraltet, Endprüfung) | `kontingent_version` (Kontingent) |
 |---|---|---|
 | neue Zusage (auch nach Absage) | +1 | +1 |
 | wiederholte Zusage | +1 | – |
-| Absage (auch wiederholt) | +1 | – |
-| Absage für einen Gast durch den Admin (nur beim Übergang Zusage → Absage; wiederholt: nichts) | +1 | – |
-| Sperren eines Profils (Zusagen werden zurückgenommen) | +1 | – |
+| Absage einer Zusage **aus der Besetzung** (Spieler, Gast) | +1 | +1 |
+| Absage einer **wartenden** Zusage | +1 | – |
+| Absage ohne vorherige Zusage, wiederholte Absage | +1 | – |
+| Absage für einen Gast durch den Admin, Gast in der Besetzung | +1 | +1 |
+| Absage für einen Gast durch den Admin, Gast wartend | +1 | – |
+| Absage für einen Gast durch den Admin, bereits abgesagt | – | – |
+| Sperren eines Profils, je Termin, an dem es in der Besetzung stand | +1 | +1 |
+| Sperren eines Profils, je Termin, an dem es wartete | +1 | – |
 | Änderung der Gast-Stufe durch den Admin | +1 | +1 |
 | Änderung eines Skillwerts (künftige Termine mit Zusage) | +1 | +1 |
+
+- **Die Position vor der Absage kommt aus derselben Anweisung** (CTE `reihe`, Ergebnis
+  `besetzung_verlassen` bzw. `aus_besetzung`) – alle Teile einer `WITH`-Anweisung sehen denselben
+  Schnappschuss, danach stünde die Zeile gar nicht mehr in der Reihe. Nummeriert wird wie in
+  `SQL_UEBERSICHT` und `AufstellungRepository` (`row_number()` über `ORDER BY gemeldet_am, id`);
+  `max_teilnehmer` kommt **frisch aus `ConfigService`**, wie in der Teilnehmerliste.
+- **Die Positionsabfragen filtern gesperrte Profile nicht.** Beim Sperren ist `aktiv = false`
+  bereits festgeschrieben (`saveAndFlush`), bevor die Zähler steigen; mit dem Filter fehlte das
+  Profil in seiner eigenen Reihe, und das Kontingent öffnete sich nirgends. An einem Termin, der
+  Rückmeldungen annimmt, hat sonst kein gesperrtes Profil eine Zusage.
+- **Bekannte Grenze, dokumentiert und nicht gelöst:** Zwei gleichzeitige Absagen sehen dieselbe
+  Reihe. Eine Zusage auf Position `max_teilnehmer + 1` gilt dann als wartend, obwohl sie durch die
+  andere Absage gerade nachrückt; das Kontingent öffnet sich einmal zu wenig – kein Datenverlust,
+  die andere Absage öffnet es ohnehin.
+- **Bewusst nicht erfasst:** Senkt der Admin `max_teilnehmer`, rutschen Zusagen ohne Rückmeldung in
+  die Warteschlange; keiner der beiden Zähler steigt. Eigenes Thema.
 
 - **„Neue Zusage" ist ein Übergang, kein Zustand:** Zusage ohne vorherige Zusage-Zeile oder mit
   `zusage = false`. Entschieden wird er in *derselben* SQL-Anweisung, die den Upsert ausführt
@@ -540,10 +576,18 @@ eine erneute Einteilung liefert. Zwei Aufgaben mit verschiedenen Auslösern brau
   Person nicht verlässlich. Eine wiederholte Zusage darf das Kontingent nicht öffnen, sonst liesse
   es sich durch Wiederholen aufladen.
 - **Die Methoden tragen den Unterschied im Namen:** `teilnehmerVersionErhoehen` (nur Veraltung –
-  Absage, auch die des Admins für einen Gast), `teilnehmerUndKontingentVersionErhoehen` (neue Zusage, Gast-Stufe),
-  `teilnehmerVersionErhoehenFuerSpieler` (Sperren) und
+  wiederholte Rückmeldung, Absage eines Wartenden), `teilnehmerUndKontingentVersionErhoehen` (neue
+  Zusage, Absage aus der Besetzung, Gast-Stufe), `versionenErhoehenFuerSperrung` (Sperren; welcher
+  Zähler steigt, entscheidet die Position je Termin – bis zum 28.11.2026
+  `teilnehmerVersionErhoehenFuerSpieler`, umbenannt, weil der Name nicht mehr stimmte) und
   `teilnehmerUndKontingentVersionErhoehenFuerSpieler` (Skillwert). Wer einen neuen Auslöser
-  ergänzt, entscheidet damit bewusst, ob er das Kontingent öffnet.
+  ergänzt, entscheidet damit bewusst, ob er das Kontingent öffnet. **Welcher der beiden ersten
+  Wege gilt, meldet die Rückmeldung selbst** (`Rueckmeldungsergebnis#oeffnetKontingent`,
+  `GastAbsageErgebnis`); die Entscheidung steht an einer Stelle.
+- **Sperren und Skillwert teilen sich keine Anweisung mehr** (28.11.2026). Der frühere Schalter
+  `:kontingent` hätte nur noch einen Aufrufer mit `true` gehabt – ein Zweig, der nie eintritt.
+  Die Terminauswahl steht deshalb in `SQL_TEILNEHMER_VERSION_SPIELER` und
+  `SQL_VERSIONEN_SPERRUNG` wortgleich.
 - **Skillwert-Nachtrag:** `TerminService#skillaenderungNachtragen` (früher
   `teilnehmerVersionErhoehenFuerSpieler`), damit die Profilverwaltung weder Tabelle noch Bedingung
   kennen muss.
@@ -618,7 +662,8 @@ eine erneute Einteilung liefert. Zwei Aufgaben mit verschiedenen Auslösern brau
   erzwingt es aber nicht (Index, kein Constraint); wer das Ablösen vergisst, bekommt keinen
   Fehler, sondern zwei „aktuelle" Einteilungen.
 - **Das Kontingent wird nie zurückgesetzt, sondern durch einen neuen Schlüssel umgangen** – steigt
-  `kontingent_version` (neue Zusage, Skillwert, Gast-Stufe; **nie durch eine Absage**), passt keine
+  `kontingent_version` (neue Zusage, Absage aus der Besetzung, Skillwert, Gast-Stufe; **nie durch
+  die Absage eines Wartenden**), passt keine
   bestehende Zeile mehr. Kein Löschjob, kein Wettlauf.
   Verbucht wird in **einer** Anweisung (`INSERT … ON CONFLICT ON CONSTRAINT uq_kontingent DO
   UPDATE … WHERE anzahl < :grenze RETURNING anzahl`); eine leere Ergebnismenge heisst
@@ -1136,7 +1181,7 @@ BCrypt-Hash in einer Migration wäre ein Geheimnis in der unveränderlichen Git-
 3. **Löschen nur, solange nichts darauf verweist** – offene Sitzungen räumt der Vorgang selbst ab,
    Belege führen zu `409 PROFIL_IN_VERWENDUNG`; dann ist Sperren der Weg.
 4. **Sperren widerruft die Sitzungen sofort und nimmt die Zusagen für künftige, geplante Termine
-   zurück.** **Reihenfolge: erst `teilnehmerVersionErhoehenFuerSpieler`, dann die Zusagen** – die
+   zurück.** **Reihenfolge: erst `versionenErhoehenFuerSperrung`, dann die Zusagen** – die
    Suche läuft über `EXISTS (… AND zusage)` und fände nichts mehr, wenn die Zusage schon `false`
    ist; Kontingente blieben verbraucht, Einteilungen fälschlich aktuell. Geprüft wird über die
    Rolle, nicht über die Id. **Nur beim Sperren, nicht beim Freigeben** – die Zusage

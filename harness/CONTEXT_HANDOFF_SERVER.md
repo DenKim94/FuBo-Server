@@ -15,6 +15,7 @@
 > - **Herleitung und Schritt für Schritt** → `harness/tmp/S<n>_UMSETZUNG.md`, für den
 >   Algorithmusteil von S5 zusätzlich `harness/tmp/S5_ALGORITHMUS.md`
 > - **Historie** → Git und `harness/archive/`. Vorfassung:
+>   `CONTEXT_HANDOFF_SERVER_2026-11-28_v32_Absagen.md` (Stand vor dem Kontingent nach Absage), davor
 >   `CONTEXT_HANDOFF_SERVER_2026-11-06_v31_Punktsummen.md` (Stand vor den Absagen), davor
 >   `CONTEXT_HANDOFF_SERVER_2026-11-05_v30_Springer.md` (Stand vor den Punktsummen im manuellen Lauf), davor
 >   `CONTEXT_HANDOFF_SERVER_2026-11-03_v29_Entfernen-abgesagter.md` (Stand vor dem Springer), davor
@@ -37,7 +38,7 @@
 > Was hier steht, steht **nur** hier. Wird eine Festlegung zur Architekturregel, wandert sie
 > nach `AGENT_SERVER.md` und **verschwindet hier** – sonst laufen beide auseinander.
 
-## Stand: 06.11.2026
+## Stand: 28.11.2026
 
 **S0 bis S8 sind abgeschlossen und verifiziert.** Alles bis S8 ist auf `dev` committet (18 Commits
 für S8), **nicht gepusht**.
@@ -50,6 +51,41 @@ Commits, nicht gepusht):** Abhängigkeiten auf
 ohne Fehlschlag. Der Probebau des Images lief durch; das JAR (`app-server-1.0.0.jar`) trägt die
 Zielversionen nachweislich. Denis' Versionsanhebung `0.0.1-SNAPSHOT` → `1.0.0` steht als eigener
 Commit davor. **Nächster Schritt liegt bei Denis:** `dev` nach `main` mergen – der Pi baut `main`.
+
+**Neu am 28.11.2026 – Eine Absage aus der Besetzung öffnet das Kontingent (A15, Entscheidung des
+Entwicklers).** Gemeldeter Fall: neun Zusagen bei `minTeilnehmer = 8`, Teams eingeteilt, ein Gast fällt
+weg (eigene Absage oder `gast-absagen`); der Client zeigt „veraltet", aber `kontingentGenerierung.uebrig`
+bleibt `0`. Das war die Regel vom 22.10.2026, kein Defekt. **Jetzt** steigt `kontingent_version` auch
+bei der Absage einer Zusage, die unmittelbar davor **in der Besetzung** stand (Position bis
+`max_teilnehmer`) – eigene Absage, `gast-absagen` und Sperren (je Termin); die Absage eines Wartenden,
+Wiederholungen und eine Absage ohne vorherige Zusage öffnen nicht. Anleitung
+`harness/tmp/KONTINGENT_BESETZUNG_UMSETZUNG.md` (gitignoriert). **Vertrag nicht brechend** – nur
+Beschreibungen (sechs Stellen laut Anleitung, dazu `kontingentGenerierung`), Client-Kopie
+byte-identisch. Gebaut: `Rueckmeldungsergebnis` (domain, `oeffnetKontingent()`),
+`GastAbsageErgebnis` mit `ABGESAGT_AUS_BESETZUNG`/`ABGESAGT_WARTEND` statt `ABGESAGT`, CTE `reihe` in
+`SQL_RUECKMELDUNG_SPIELER`/`_GAST`/`SQL_GAST_ABSAGEN`, `TerminRepository#versionenErhoehenFuerSperrung`
+(umbenannt aus `teilnehmerVersionErhoehenFuerSpieler`, eigene Anweisung `SQL_VERSIONEN_SPERRUNG`; die
+Skillwert-Anweisung zählt jetzt ohne Schalter), die Weichen in `TeilnahmeService` und
+`TerminService#sperrungNachtragen`; die KONTINGENT_ERSCHOEPFT-Meldung nennt „Besetzung". Entscheidungen
+in 6.2, Regeln in `AGENT_SERVER.md`, „Teilnehmer-Version und Kontingent-Version".
+**Verifiziert:** alle neuen und geänderten SQL-Anweisungen **wörtlich aus den Quellen** gegen
+PostgreSQL 16 mit `V001`–`V017` ausgeführt, die Dienstweichen in Python nachgebaut – 11 von 11 Fällen
+grün; **Gegenprobe** ohne die neuen Weichen: die sechs Besetzungsfälle scheitern, die fünf übrigen
+bleiben grün. `TeilnahmeRepository` und `TeilnahmeService` gegen Stubs mit JDK 21 kompiliert, alle
+geänderten Dateien fehlerfrei geparst, Klammer-/Import-/Kollisionsprüfung über 267 Dateien ohne
+Befund. **`./mvnw clean verify` bei Denis am 28.11.2026: grün, 602/37** (aus den Surefire-Berichten
+gelesen, 0 Fehlschläge) – Zahlen und Klassen wie vorab gezählt.
+**Tests:** +5 in `TeamGeneratorTests` (Besetzung, Warteschlange, Nachrücker, Gast aus Besetzung/
+Warteschlange, Restkontingent aus der Besetzung), +1 in `TerminControllerTests` (Absage ohne Zusage);
+geändert wurden die bisherigen Gegenfälle (`eineAbsageOeffnetDasKontingentNicht` →
+`eineAbsageAusDerBesetzungOeffnetDasKontingent`, `nurEineNeueZusage…` → `dieKontingentVersionFolgtDerBesetzung`,
+`sperrenOeffnetDasKontingentNicht` → `…NurInDerBesetzung`, dazu drei Erwartungen). Erwartet:
+**602 Fälle in 37 Klassen** (596 + 6, nachgezählt), **grün am 28.11.2026**. Auf `dev` committet, nicht
+gepusht.
+**Version 1.1.0** (Denis, 28.11.2026): `pom.xml` und `info.version` in `fubo-api.json` (Client-Kopie
+byte-identisch nachgezogen). Minor-Stufe, weil neue Funktion ohne brechende Vertragsänderung. **Die Regel
+„1.1.0 nie wieder vergeben" vom 05.11.2026 ist damit aufgehoben**; tragfähig, weil das Tag auf dem Pi
+entfernt ist – vor dem Bau trotzdem `docker image ls fubo-backend` prüfen (S9, 10, „Release 1.1.0").
 
 **Neu am 06.11.2026 – Absagen an den Client (A10).** Anforderung von Denis: Neben der Zahl der Zusagen
 sollen auch die Absagen samt Namen an den Client gehen, äquivalent zu den Zusagen; der Client zeigt sie auf
@@ -72,11 +108,11 @@ der Gross-/Kleinschreibung unterschieden, überschrieben sich auf dem macOS-Date
 es. Erwartet: **596 Fälle in 37 Klassen** (591 + 5, nachgezählt); **der Lauf bei Denis am 06.11.2026 war
 grün (596/37)**. Auf `dev` committet zusammen mit der Version **1.0.1** (Denis), nicht gepusht.
 
-**Neu am 05.11.2026 – Releasenummer 1.0.0 (Denis, `d9f530d`).** `pom.xml` und `info.version` in `fubo-api.json` stehen auf 1.0.0, auf dem Pi läuft bis zum nächsten Deployment `fubo-backend:1.1.0` – die Nummer sinkt. Für Build, Laufzeit und Flyway ohne Folgen; für die Tags auf dem Pi gelten drei Regeln (vorhandenes altes `1.0.0` entfernen, Klon vor dem Bau prüfen, **1.1.0 nie wieder vergeben**), festgehalten in `harness/tmp/S9_DEPLOYMENT.md`, Abschnitt 10, „Sinkende Versionsnummer".
+**Neu am 05.11.2026 – Releasenummer 1.0.0 (Denis, `d9f530d`).** `pom.xml` und `info.version` in `fubo-api.json` stehen auf 1.0.0, auf dem Pi läuft bis zum nächsten Deployment `fubo-backend:1.1.0` – die Nummer sinkt. Für Build, Laufzeit und Flyway ohne Folgen; für die Tags auf dem Pi gelten drei Regeln (vorhandenes altes `1.0.0` entfernen, Klon vor dem Bau prüfen, **1.1.0 nie wieder vergeben**), festgehalten in `harness/tmp/S9_DEPLOYMENT.md`, Abschnitt 10, „Sinkende Versionsnummer". *Die dritte Regel ist am 28.11.2026 aufgehoben – 1.1.0 ist der Release mit der Kontingentregel.*
 *Nachtrag 06.11.2026:* Das Deployment vom 05.11. lief mit dem alten Tag in der Compose-Datei und baute den
 neuen Stand unter `fubo-backend:1.1.0`; das Image vom 31.10. existiert nicht mehr. Ein Rollback geht damit nur
 über einen Neubau eines älteren Commits plus Sicherung. **Nächster Release: 1.0.1** (06.11.2026, mit den
-Absagen) – die Nummer 1.1.0 bleibt ausgelassen. Ablauf in S9, Abschnitt 10, „Verlauf am 05.11.2026".
+Absagen) – die Nummer 1.1.0 bleibt ausgelassen (*aufgehoben am 28.11.2026*, siehe dort). Ablauf in S9, Abschnitt 10, „Verlauf am 05.11.2026".
 
 **Neu am 05.11.2026 – Punktsummen je Team und Kategorie im manuellen Lauf (A24).** Anforderung von
 Denis: `POST /admin/teams/generieren` soll je Kategorie die Gesamtpunkte jedes Teams zeigen,
@@ -223,8 +259,8 @@ Kontingent der anderen zurück, weil ein einziger Zähler (`teilnehmer_version`)
 Veraltet-Kennzeichen *und* den Kontingentschlüssel trug. **Jetzt:** Generieren dürfen nur der Admin
 und Teilnehmer mit Zusage an diesem Termin (sonst `403 KEINE_ZUSAGE`, neuer Fehlercode); das
 Kontingent öffnet sich ausschliesslich über den neuen Zähler `kontingent_version` (`V016`) – bei
-**neuer Zusage, Skill-Änderung und Gast-Stufen-Änderung**, nie bei Absage oder Sperren.
-Betroffen: `TeamGenerierungService` (`pruefeBerechtigung`), `TeilnahmeRepository`
+**neuer Zusage, Skill-Änderung und Gast-Stufen-Änderung**, nie bei Absage oder Sperren (**seit dem
+28.11.2026 geändert:** eine Absage aus der Besetzung öffnet, siehe dort). Betroffen: `TeamGenerierungService` (`pruefeBerechtigung`), `TeilnahmeRepository`
 (`hatZugesagt`; `rueckmeldungSpieler/-Gast` liefern jetzt `neue_zusage` aus einer CTE),
 `TerminRepository` (vier Methoden statt zwei), `KontingentRepository`, `TeilnahmeService`,
 `TerminService#skillaenderungNachtragen` (umbenannt). **Für den Client brechend** (4.1).
@@ -302,7 +338,7 @@ einem nicht eingeteilten Gast und ist jetzt `eingeteilterGastDarfErfassen`). Erw
 | Konfiguration | **14 Pflichtfelder** im Voll-Update |
 | `Fehlercode` | **39** Werte (neu: `NICHT_EINGETEILT`, davor `KEINE_ZUSAGE`) |
 | `AuditAktion` | **32** Werte (neu: `GAST_ABGESAGT`) |
-| Tests | **483 Fälle in 34 Klassen** zuletzt grün dokumentiert; nach Namensbestätigung, A18- und A15-Änderung nachgezählt **513 in 35**, mit dem Restkontingent **528 in 35**, mit der Durchmischung **538 in 35**, mit der Erfassungsberechtigung **548 in 35**, mit der CORS-Prüfung **554 in 36**, mit „Gast absagen" **568 in 36** (laut Denis grün), mit dem Entfernen abgesagter Termine **571 in 36**, mit dem Springer **590 in 37, grün am 03.11.2026** – der erste Lauf über alle Zwischenstände seit dem 03.10.2026, sie sind damit verifiziert; mit den Punktsummen **591 in 37, grün am 05.11.2026**; mit den Absagen **596 in 37, grün am 06.11.2026**; **acht Klassen ohne Spring-Kontext** (6.3) |
+| Tests | **483 Fälle in 34 Klassen** zuletzt grün dokumentiert; nach Namensbestätigung, A18- und A15-Änderung nachgezählt **513 in 35**, mit dem Restkontingent **528 in 35**, mit der Durchmischung **538 in 35**, mit der Erfassungsberechtigung **548 in 35**, mit der CORS-Prüfung **554 in 36**, mit „Gast absagen" **568 in 36** (laut Denis grün), mit dem Entfernen abgesagter Termine **571 in 36**, mit dem Springer **590 in 37, grün am 03.11.2026** – der erste Lauf über alle Zwischenstände seit dem 03.10.2026, sie sind damit verifiziert; mit den Punktsummen **591 in 37, grün am 05.11.2026**; mit den Absagen **596 in 37, grün am 06.11.2026**; mit dem Kontingent nach Absage **602 in 37, grün am 28.11.2026**; **acht Klassen ohne Spring-Kontext** (6.3) |
 | Bruno-Collection | alle 46 Endpunkte, acht Ordner (`~/Documents/bruno/fubo_server`, unversioniert; am 24.10.2026 um „Gast absagen" ergänzt – die frühere Angabe „99 Requests" liess sich nicht nachzählen, es liegen 78 Request-Dateien vor) |
 | Plattform | **Spring Boot 4.1.1**, Tomcat 11.0.26 und Jackson 3.1.7 per Override (S9, 03.10.2026) |
 
@@ -406,7 +442,8 @@ Vollständige Liste in `CONTEXT_HANDOFF.md`, Abschnitt 3. Serverseitig besonders
   Referenzdaten wird beim Import zu `0`.
 - Zwei austauschbare Team-Algorithmen (`EXHAUSTIV`, `HEURISTIK`) mit identischer Zielfunktion
   und Datengrundlage; das Kontingent öffnet sich ausschliesslich über `kontingent_version` (neue
-  Zusage, Skill-, Gast-Stufen-Änderung – nie eine Absage), das Veraltet-Kennzeichen hängt an
+  Zusage, Skill-, Gast-Stufen-Änderung und seit dem 28.11.2026 eine Absage aus der Besetzung –
+  nie die Absage eines Wartenden), das Veraltet-Kennzeichen hängt an
   `teilnehmer_version`; neuer Seed je Lauf.
 - Genau ein Admin (partieller Unique-Index); Gast-Obergrenze über feste `gast_slot`-Datensätze.
 - Status ONLINE/OFFLINE wird aus aktiven Sessions abgeleitet.
@@ -462,7 +499,7 @@ naheliegende Annahme falsch ist. Wann sie dazukam, steht in Git.
 | `ergebnis` in `TerminDetails` | `null` heisst „noch nicht erfasst" – der Normalzustand jedes Termins bis zum Abpfiff. **Unabhängig von `teams`:** Eine Einteilung ohne Ergebnis ist der Regelfall, ein Ergebnis ohne Einteilung kann es nicht geben |
 | `korrigiertAm` im `Ergebnis` | `null` heisst „nie korrigiert". Es führt **keine Historie** – jede weitere Korrektur überschreibt den Wert |
 | `halleAbgesagtAm` in `TerminDetails` | `null` heisst „noch keine Absage an den Hallenbetreiber" – der Normalzustand. Gesetzt heisst: **Knopf ausblenden**, Zeitpunkt anzeigen. Der Wert belegt den Versand, nicht die Zustellung |
-| `kontingentGenerierung` in `TerminDetails` | **Neu seit 22.10.2026.** `{ erlaubt, uebrig }` oder `null`; ein Pflichtfeld, der Schlüssel fehlt nie. **`null` ist nicht `uebrig = 0`:** `null` heisst „diese Sitzung darf hier nicht generieren" (weder Admin noch Zusage) oder „Termin nicht `GEPLANT`" – Schaltfläche ausblenden. `uebrig = 0` heisst „Kontingent verbraucht" – **Schaltfläche sperren**; eine neue Zusage, Skill-Änderung oder Gast-Stufen-Änderung öffnet es wieder, eine Absage nicht. „Noch x von y Generierungen" ist `uebrig` von `erlaubt`. **Eine Anzeige, keine Sicherung:** Der Stand kann sich bis zum Klick ändern, der Server antwortet dann weiter mit `409 KONTINGENT_ERSCHOEPFT`. Nur in der Einzelansicht, **nicht** in der Termin-Liste. **Das Feld heisst im Vertrag `kontingentGenerierung`** – ein Client-Name wie `generierung.uebrig` ist dessen eigene Benennung |
+| `kontingentGenerierung` in `TerminDetails` | **Neu seit 22.10.2026.** `{ erlaubt, uebrig }` oder `null`; ein Pflichtfeld, der Schlüssel fehlt nie. **`null` ist nicht `uebrig = 0`:** `null` heisst „diese Sitzung darf hier nicht generieren" (weder Admin noch Zusage) oder „Termin nicht `GEPLANT`" – Schaltfläche ausblenden. `uebrig = 0` heisst „Kontingent verbraucht" – **Schaltfläche sperren**; eine neue Zusage, Skill-Änderung, Gast-Stufen-Änderung oder – seit dem 28.11.2026 – eine Absage aus der Besetzung öffnet es wieder, die Absage eines Wartenden nicht. „Noch x von y Generierungen" ist `uebrig` von `erlaubt`. **Eine Anzeige, keine Sicherung:** Der Stand kann sich bis zum Klick ändern, der Server antwortet dann weiter mit `409 KONTINGENT_ERSCHOEPFT`. Nur in der Einzelansicht, **nicht** in der Termin-Liste. **Das Feld heisst im Vertrag `kontingentGenerierung`** – ein Client-Name wie `generierung.uebrig` ist dessen eigene Benennung |
 | Ergebnisformular nur für Eingeteilte und Admin | **Seit 22.10.2026, ohne neues Feld.** Eingeteilt ist genau, wer in `teams.teamA` oder `teams.teamB` der Einzelansicht steht; der Springer ist dort Teil einer der beiden Listen (`auswechselspieler: true`). Der Client sucht den Eintrag mit **eigenem Namen und passendem `gast`-Wert** – die Kombination ist je Termin eindeutig. Der Admin braucht keinen Eintrag. Alle anderen sehen statt des Formulars einen Hinweis. Eine Anzeige, keine Sicherung: Durchgesetzt wird beim Eintrag. Fiele die Zusicherung (etwa durch Namenskollisionen), wäre ein boolesches `darfErgebnisErfassen` in `TerminDetails` der vorgesehene Ersatz |
 | Wiederholtes Generieren | **Seit 22.10.2026 keine Feldänderung, aber anderes Verhalten:** Ein neuer Lauf mischt die Teams durch und liefert nie die bisherige Einteilung des Termins (A/B vertauscht zählt als gleich), solange der Teilnehmerkreis gleich bleibt. Die Auswahl ist klein – bei wenigen Spielern wechseln sich oft nur zwei bis drei Einteilungen ab. `differenzTeamstaerke` (Admin) ist nicht mehr zwingend das Minimum |
 
@@ -473,7 +510,7 @@ naheliegende Annahme falsch ist. Wann sie dazukam, steht in Git.
 | `X-FuBo-Kein-Refresh: true` | Anfragheader für Hintergrundaufrufe, die die Sitzung nicht verlängern sollen |
 | `Retry-After` und `wartesekunden` | Restwartezeit beim `429` des PIN-Endpunkts; doppelt geführt, weil der Header cross-origin nicht lesbar wäre |
 | `absolutGueltigBis` | zweiter Zeitpunkt in der Sitzungsauskunft. Nähert sich der Countdown ihm, hilft „Verlängern" nicht mehr |
-| `KONTINGENT_ERSCHOEPFT` (`409`) | **kein `Retry-After`** – kein Zeitproblem, sondern ein Zustand. Er ändert sich, sobald jemand **neu zusagt** oder sich ein Skillwert oder eine Gast-Stufe ändert; **eine Absage ändert ihn nicht** (seit 22.10.2026) |
+| `KONTINGENT_ERSCHOEPFT` (`409`) | **kein `Retry-After`** – kein Zeitproblem, sondern ein Zustand. Er ändert sich, sobald jemand **neu zusagt**, jemand **aus der Besetzung absagt** (seit 28.11.2026) oder sich ein Skillwert oder eine Gast-Stufe ändert; **die Absage eines Wartenden ändert ihn nicht** |
 | `NICHT_EINGETEILT` (`403`) | **Neu seit 22.10.2026**, nur bei `POST /ergebnis/erfassen`. Die Sitzung ist weder Admin noch in der aktuellen Einteilung des Termins eingeteilt (nur zugesagt – Warteschlange, Zusage nach dem Lauf –, abgesagt, nie gemeldet oder nur in einer abgelösten Einteilung). **Wiederholen hilft nicht, eine Zusage auch nicht** – Hinweis zeigen („Ein Ergebnis eintragen darf nur, wer in diesem Termin eingeteilt war.") und den Termin neu lesen. Kommt **vor** `ERGEBNIS_VORHANDEN`: Ein Nicht-Eingeteilter erfährt nicht, ob schon ein Ergebnis vorliegt. Kein Sitzungsproblem |
 | `KEINE_ZUSAGE` (`403`) | **neu seit 22.10.2026:** Der Aufrufer ist weder Admin noch hat er für diesen Termin zugesagt (nie, wieder abgesagt oder nur an einem anderen Termin). Wiederholen hilft nicht. **Die Schaltfläche „Teams generieren" nur zeigen, wenn `eigeneRueckmeldung === true` oder die Rolle `ADMIN` ist.** Ein `403` ohne `code` kommt weiterhin von der Filterchain (`KEINE_BERECHTIGUNG`) – nicht verwechseln, `KEINE_ZUSAGE` ist **kein Sitzungsproblem** |
 | `TEILNEHMER_GEAENDERT` (`409`) | jemand hat während des Laufs zu- oder abgesagt. **Unverändert wiederholbar**; der Lauf ist vollständig zurückgenommen, auch das verbuchte Kontingent |
@@ -579,7 +616,7 @@ naheliegende Annahme falsch ist. Wann sie dazukam, steht in Git.
 | `POST /admin/teilnahme/gast-absagen` | Der Admin sagt für einen **Gast** ab, `{ terminId, gastName }`, Antwort `204`. Der Name steht **zeichengenau** wie in `teilnehmer[].anzeigeName` (nur Randleerzeichen werden entfernt). **Für Spieler gibt es das nicht** – ihr Anzeigename trifft nie (`404`) |
 | Idempotent | Hat der Gast schon abgesagt, kommt ebenfalls `204`. Die Oberfläche darf die Liste unbedenklich neu laden, auch nach einem Doppelklick |
 | Fehler | `404 INHALT_NICHT_GEFUNDEN` (Termin unbekannt **oder** keine Zusage dieses Gastes; `detail`: „Für diesen Termin liegt keine Zusage dieses Gastes vor."), `409 TERMIN_GESCHLOSSEN` (abgesagt, abgeschlossen oder begonnen), `400` bei leerem oder über 40 Zeichen langem Namen |
-| Wirkung | Der Gast verschwindet aus `teilnehmer`, alle dahinter rücken auf. `teilnehmerVersion` steigt, eine vorhandene Einteilung wird `veraltet`; `kontingentGenerierung` ändert sich **nicht**. Der Gast bleibt angemeldet und kann wieder zusagen. **Keine Push-Nachricht** für Nachrückende |
+| Wirkung | Der Gast verschwindet aus `teilnehmer`, alle dahinter rücken auf. `teilnehmerVersion` steigt, eine vorhandene Einteilung wird `veraltet`. Stand der Gast **in der Besetzung**, öffnet sich das Kontingent (`kontingentGenerierung.uebrig` wieder `erlaubt`, seit 28.11.2026); wartete er, ändert es sich nicht. Der Gast bleibt angemeldet und kann wieder zusagen. **Keine Push-Nachricht** für Nachrückende |
 | `teilnehmer[].gastStufe` | Optional, `STARK`/`MITTEL`/`SCHWACH`. **Nur in der Antwort an eine Adminsitzung und nur bei `gast: true`;** für `USER` und `GAST` fehlt der **Schlüssel**, bei Spielern auch für den Admin. Ein Gast ohne Stufe zeigt `MITTEL` (die Stufe, mit der gerechnet wird). Als optionales Feld behandeln, nie als Pflichtfeld – ein Generator, der es als Pflicht liest, scheitert bei jeder Nicht-Admin-Antwort |
 | Anzeige | Ein Admin-Bildschirm kann an der Gast-Zeile Stufe und die Schaltflächen „Stufe ändern" (`gast-stufe`) und „Absagen" (`gast-absagen`) anbieten. **Die Stufe gehört nur dorthin** – Spieler- und Gastansichten bekommen sie nie |
 
@@ -766,6 +803,10 @@ und Herleitung steht in `…_v14_S4-abgeschlossen.md`.
 | **Die wirksame Untergrenze der Aufstellung ist `max(min_teilnehmer, 2)`** | `ck_app_config_teilnehmer` verlangt nur `min_teilnehmer > 0`, und das DTO lässt `1` zu. Ohne die zweite Grenze käme eine Aufstellung mit einem Spieler durch und scheiterte erst im Generator mit einem `500` statt einer Meldung |
 | **Die Namensvorgabe `Gast 1`, `Gast 2` steht im `AufstellungService`**, nicht im DTO | Einzige Ausnahme von „Vorgabewerte gehören an die API-Grenze", und sie hängt an der Dopplungsprüfung: Nennt der Admin einen Gast ausdrücklich „Gast 2" und lässt einen zweiten unbenannt, entsteht die Dopplung erst durch die Vorgabe – und sie soll abgelehnt werden |
 | **Ein Gastname darf nicht mit dem Namen eines ausgewählten Profils zusammenfallen** | Zwei gleiche Namen in der Teamausgabe sind genau die Verwechslung, die der Gastname verhindern soll. Die Prüfung läuft **nach** dem Laden der Profile |
+| **Für das Kontingent zählt die Besetzung** (28.11.2026, Entscheidung des Entwicklers) | Vom 22.10. bis 28.11.2026 öffnete keine Absage. Der Schutz war umgehbar (ab- und wieder zusagen gilt als neue Zusage), wer das tut, verliert seinen Platz (`gemeldet_am` neu), und ein Nachrücker ändert die Besetzung, ohne dass jemand generieren konnte. Der Client-Hinweis „veraltet" folgt schon der Besetzung. Verworfen: jede Absage öffnet (Zustand vor dem 22.10.); gar keine öffnet (Zustand bis 28.11.) |
+| **`GastAbsageErgebnis` hat zwei `ABGESAGT_*`-Werte statt eines mit Wahrheitswert** (28.11.2026) | Die Wahl liess die Anleitung offen. Ein Record mit `ausBesetzung` trüge bei zwei von drei Ausgängen einen bedeutungslosen Wert; zwei Konstanten halten den `switch` vollständig, und ein weiterer Ausgang erzwingt die Entscheidung über das Kontingent |
+| **Sperren und Skillwert in zwei Anweisungen, Methode umbenannt** (28.11.2026) | Der Schalter `:kontingent` hätte nur noch `true` gesehen (unerreichbarer Zweig). `teilnehmerVersionErhoehenFuerSpieler` hiess nach dem Zähler, der allein stieg – das stimmt nicht mehr, deshalb `versionenErhoehenFuerSperrung`. Die Terminauswahl steht in beiden Anweisungen wortgleich |
+| **Die Positionsabfrage beim Sperren filtert nicht nach `aktiv`** (28.11.2026) | `SpielerVerwaltungService` schreibt `aktiv = false` per `saveAndFlush`, bevor die Zähler steigen. Mit dem Filter wie in `AufstellungRepository` fehlte das Profil in seiner eigenen Reihe – lauffähig und wirkungslos. `SpielerControllerTests#sperrenOeffnetDasKontingentNurInDerBesetzung` fängt genau das |
 | **Zwei Zähler statt einem: `teilnehmer_version` und `kontingent_version`** (22.10.2026) | Ein Zähler für zwei Aufgaben (veraltet, Kontingentschlüssel) ließ jede Absage allen anderen einen weiteren Lauf geben. Alternativen: Absagen beim Verbuchen herausrechnen (Kontingent an einer Abfrage statt am Schlüssel – verliert „kein Löschjob, kein Wettlauf") oder das Kontingent zählen statt schlüsseln. Der zweite Zähler kostet eine Spalte und hält den Schlüsselmechanismus |
 | **Die Berechtigung zum Generieren steht im Dienst, nicht im Pfad** (22.10.2026) | Sie hängt an Termindaten (`hatZugesagt`), die die Filterchain nicht kennt; dieselbe Aufteilung wie bei `PROFIL_GESCHUETZT`. Reihenfolge `404` → `403 KEINE_ZUSAGE` → Status → Kontingent: Ein Aussenstehender erfährt nichts über den Terminstatus |
 | **Wartende mit Zusage dürfen generieren; der Admin ohne Zusage ebenfalls** (22.10.2026) | Wer zugesagt hat, ist Teilnehmer, ob er nachrückt, ergibt sich erst aus der Aufstellung. Der Admin steht vor Ort und liest die Teams vor (Weggabelung D bleibt: eigenes Kontingent) |
@@ -971,9 +1012,14 @@ Jeder Punkt hat schon mindestens einmal Zeit gekostet.
 - **Neuer Auslöser, neue Frage: öffnet er das Kontingent?** `teilnehmer_version` und
   `kontingent_version` sind getrennt, und die vier Methoden in `TerminRepositoryCustom` tragen den
   Unterschied im Namen. Wer eine Änderung am Teilnehmerkreis ergänzt, ruft die Variante *mit*
-  Kontingent nur bei **neuer Zusage, Skill- oder Gast-Stufen-Änderung** auf. Die falsche
-  Variante ist lauffähig und wirkt still: entweder bekommt jeder nach einer Absage einen weiteren
-  Lauf, oder eine neue Zusage lässt das Kontingent zu.
+  Kontingent nur auf, wenn sich die **Besetzung** ändert: neue Zusage, Absage aus der Besetzung,
+  Skill- oder Gast-Stufen-Änderung (Stand 28.11.2026). Die falsche Variante ist lauffähig und wirkt
+  still: entweder bekommt jeder nach der Absage eines Wartenden einen weiteren Lauf, oder eine
+  Änderung der Besetzung lässt das Kontingent zu.
+- **Die Position zählt vor der Absage, nicht danach** (28.11.2026). Sie kommt aus der CTE `reihe`
+  derselben Anweisung; ein Lesen nach dem Schreiben fände die Zeile nicht mehr in der Reihe, ein
+  Lesen davor in einem eigenen Aufruf liesse ein Fenster. Beim Sperren gilt dasselbe über die
+  Reihenfolge: erst `versionenErhoehenFuerSperrung`, dann die Zusagen zurücknehmen.
 - **`neue_zusage` entsteht in derselben Anweisung wie der Upsert** (CTE `vorher` liest, `INSERT …
   ON CONFLICT` schreibt, beides im selben Snapshot). Wer das in „erst lesen, dann schreiben"
   zerlegt, öffnet ein Fenster, in dem zwei gleichzeitige Meldungen beide „neu" sehen.
@@ -1222,7 +1268,8 @@ und Teilnehmerliste um `absagen` erweitert), `TeilnehmerlisteTests` +4 (jetzt 14
 Abfragen gegen PGlite, und die Klassen ohne Spring-Annotationen sind übersetzt. **Lauf bei Denis am
 06.11.2026: grün, 596/37** – Zahlen und Klassen wie vorab gezählt.
 
-**Zuletzt grün am 06.11.2026 – 596 Fälle in 37 Klassen** (Absagen, Version 1.0.1).
+**Zuletzt grün am 28.11.2026 – 602 Fälle in 37 Klassen** (Kontingent nach Absage, Version 1.1.0).
+Davor grün am 06.11.2026 – 596 Fälle in 37 Klassen (Absagen, Version 1.0.1).
 
 **Erwartet nach den Punktsummen (05.11.2026): 591 Fälle in 37 Klassen** – nachgezählt (590 + 1):
 `ManuelleGenerierungTests` +1 (jetzt 21, neu `dieGesamtpunkteZaehlenDenSpringerNicht`; umgeschrieben
@@ -1366,7 +1413,13 @@ und die Prüfschritte beim Nachziehen stehen in ihrer `README.md`.
 
 ## 7. Nächste Schritte
 
-0. **Testlauf der Absagen (06.11.2026)** – **erledigt: 596/37 grün, auf `dev` committet** (Vertrag, Code,
+0. **Testlauf der Kontingentänderung (28.11.2026, Version 1.1.0)** – **erledigt: 602/37 grün, auf `dev`
+   committet** (Vertrag, Code samt Tests, Anleitungen, Version; nicht gepusht). Für das Deployment: Tag `fubo-backend:1.1.0` in der Compose-Datei auf dem Pi **vor** dem
+   Bau, vorher sicherstellen, dass kein altes `1.1.0` existiert (S9, Abschnitt 10, „Release 1.1.0").
+   Der Client zieht danach nach (Anleitung, Abschnitt 6: Vertragskopie liegt schon byte-identisch in
+   `client/harness/assets/`, `npm run api:typen`, Sperrgrund in `TeamsLeiste`, Nachbildungen in
+   `src/test/mocks/termine.ts` und `e2e/hilfen/teams.ts`, Test in `TeamsSeite.test.tsx` aufteilen).
+   *Davor:* **Testlauf der Absagen (06.11.2026)** – **erledigt: 596/37 grün, auf `dev` committet** (Vertrag, Code,
    Anleitungen, Version 1.0.1; nicht gepusht). Für das Deployment: Tag in der Compose-Datei auf dem Pi **vor**
    dem Bau auf `fubo-backend:1.0.1` (S9, Abschnitt 10).
    *Davor:* **Testlauf der Punktsummen (05.11.2026)** – **erledigt: 591/37 grün, auf `dev` committet** (Vertrag,
