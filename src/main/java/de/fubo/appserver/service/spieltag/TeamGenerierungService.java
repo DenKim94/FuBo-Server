@@ -133,9 +133,10 @@ public class TeamGenerierungService {
      * er nicht teilnimmt.
      *
      * <p><b>Zwei Schluessel:</b> Das Kontingent haengt an {@code kontingent_version}, die
-     * Gegenpruefung am Ende an {@code teilnehmer_version}. Eine Absage veraendert den
+     * Gegenpruefung am Ende an {@code teilnehmer_version}. Jede Absage veraendert den
      * Teilnehmerkreis (also scheitert ein gleichzeitig laufender Lauf mit
-     * {@code TEILNEHMER_GEAENDERT}), oeffnet aber kein Kontingent.
+     * {@code TEILNEHMER_GEAENDERT}); das Kontingent oeffnet nur eine Absage aus der Besetzung
+     * (28.11.2026), nicht die eines Wartenden.
      *
      * <p><b>Zustand vor Aufstellung.</b> Ein abgesagter oder begonnener Termin soll den Grund
      * melden, den der Nutzer nicht beheben kann, nicht {@code ZU_WENIG_TEILNEHMER}. Dass der
@@ -349,8 +350,8 @@ public class TeamGenerierungService {
                         version, grenze)
                 .orElseThrow(() -> new FachlicherFehler(Fehlercode.KONTINGENT_ERSCHOEPFT,
                         "Für diesen Teilnehmerstand wurden bereits " + grenze
-                                + " Läufe verbraucht. Sobald jemand neu zusagt oder sich "
-                                + "ein Skillwert ändert, steht das Kontingent wieder offen."));
+                                + " Läufe verbraucht. Sobald sich die Besetzung oder ein "
+                                + "Skillwert ändert, steht das Kontingent wieder offen."));
     }
 
     /**

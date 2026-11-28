@@ -8,6 +8,7 @@ import de.fubo.appserver.domain.auth.GastStufe;
 import de.fubo.appserver.domain.auth.Rolle;
 import de.fubo.appserver.domain.config.AppConfig;
 import de.fubo.appserver.domain.spieltag.GastAbsageErgebnis;
+import de.fubo.appserver.domain.spieltag.Rueckmeldungsergebnis;
 import de.fubo.appserver.domain.spieltag.TerminEintrag;
 import de.fubo.appserver.domain.spieltag.TerminStatus;
 import de.fubo.appserver.domain.spieltag.Teilnehmeruebersicht;
@@ -77,12 +78,23 @@ public class TeilnahmeService {
      * veraltete Version im Speicher, und der naechste Flush scheiterte an einem
      * Sperrkonflikt, den niemand verursacht hat.
      *
-     * <h2>Zwei Zaehler, zwei Ausloeser (Aenderung vom 22.10.2026)</h2>
-     * {@code teilnehmer_version} steigt bei <b>jeder</b> Rueckmeldung, die etwas aendert: Sie
-     * kennzeichnet eine gespeicherte Einteilung als veraltet. {@code kontingent_version}
-     * steigt nur bei einer <b>neuen Zusage</b> - Zusage ohne vorherige Zusage, auch nach einer
-     * Absage; sie ist Teil des Kontingentschluessels. Eine Absage verschafft also niemandem
-     * einen weiteren Generierungslauf.
+     * <h2>Zwei Zaehler, zwei Ausloeser (Aenderung vom 22.10.2026, erweitert am 28.11.2026)</h2>
+     * {@code teilnehmer_version} steigt bei <b>jeder</b> Rueckmeldung: Sie kennzeichnet eine
+     * gespeicherte Einteilung als veraltet. {@code kontingent_version} ist Teil des
+     * Kontingentschluessels und steigt, wenn sich die <b>Besetzung</b> aendert: bei einer
+     * <b>neuen Zusage</b> (ohne vorherige Zusage, auch nach einer Absage) und, seit dem
+     * 28.11.2026, bei einer <b>Absage aus der Besetzung</b> (Position bis {@code maxTeilnehmer}).
+     * Die Absage einer wartenden Zusage und jede Wiederholung lassen das Kontingent, wie es ist.
+     *
+     * <p><b>Warum eine Absage aus der Besetzung oeffnen darf</b> (Entscheidung vom 28.11.2026):
+     * Der bisherige Schutz war ohnehin umgehbar - kurz ab- und wieder zusagen gilt als neue
+     * Zusage und oeffnete schon vorher fuer alle. Wer das tut, steht danach hinten in der
+     * Warteschlange; den zusaetzlichen Lauf bezahlt er mit seinem Platz. Und rueckt ein
+     * Wartender nach, ist der Kreis ein anderer - die Einteilung passt nicht mehr, und das
+     * Kontingent folgt jetzt derselben Regel wie der Hinweis "veraltet" im Client.
+     *
+     * <p><b>{@code maxTeilnehmer} wird frisch gelesen</b>, wie in {@link #uebersicht}: Die
+     * Position, die hier zaehlt, ist dieselbe, die die Teilnehmerliste anzeigt.
      *
      * @param terminId betroffener Termin
      * @param zusage   {@code true} Zusage, {@code false} Absage
@@ -101,29 +113,31 @@ public class TeilnahmeService {
 
         pruefeOffen(termin);
 
-        boolean neueZusage;
+        int maxTeilnehmer = configService.lesen().getMaxTeilnehmer();
+
+        Rueckmeldungsergebnis ergebnis;
         if (sitzung.rolle() == Rolle.GAST) {
             // Die Stufe wird kopiert, nicht verwiesen: Die Sitzung endet, die Teilnahme
             // bleibt - und der Teamgenerator in S5 braucht sie zum Zeitpunkt des Spiels.
             GastStufe stufe = sitzung.gastStufe() != null ? sitzung.gastStufe() : GastStufe.MITTEL;
-            neueZusage = teilnahmeRepository.rueckmeldungGast(
-                    terminId, sitzung.gastName(), stufe, zusage);
+            ergebnis = teilnahmeRepository.rueckmeldungGast(
+                    terminId, sitzung.gastName(), stufe, zusage, maxTeilnehmer);
         } else {
             pruefeKeinAdminprofil(sitzung);
-            neueZusage = teilnahmeRepository.rueckmeldungSpieler(
-                    terminId, sitzung.spielerId(), zusage);
+            ergebnis = teilnahmeRepository.rueckmeldungSpieler(
+                    terminId, sitzung.spielerId(), zusage, maxTeilnehmer);
         }
 
         // In derselben Transaktion wie die Rueckmeldung - sonst gaebe es einen Moment, in dem
         // eine Teameinteilung als aktuell gilt, obwohl der Teilnehmerkreis schon ein anderer
-        // ist. Auch eine Absage zaehlt dafuer: Sie aendert den Kreis genauso.
+        // ist. Auch jede Absage zaehlt dafuer, die eines Wartenden eingeschlossen.
         //
-        // Das Generierungskontingent dagegen oeffnet nur eine NEUE Zusage (Aenderung vom
-        // 22.10.2026): Wer absagt, verkleinert den Kreis und liefert keinen Grund fuer einen
-        // weiteren Lauf; eine wiederholte Zusage aendert gar nichts. Ob die Zusage neu ist,
+        // Das Generierungskontingent oeffnet sich, wenn sich die Besetzung aendert: bei einer
+        // neuen Zusage und, seit dem 28.11.2026, bei einer Absage aus der Besetzung. Eine
+        // wiederholte Rueckmeldung und die Absage eines Wartenden oeffnen es nicht. Beides
         // meldet die Rueckmeldung selbst - der Zustand davor ist nur in derselben Anweisung
         // verlaesslich zu lesen (siehe TeilnahmeRepository).
-        if (neueZusage) {
+        if (ergebnis.oeffnetKontingent()) {
             terminRepository.teilnehmerUndKontingentVersionErhoehen(terminId);
         } else {
             terminRepository.teilnehmerVersionErhoehen(terminId);
@@ -133,8 +147,8 @@ public class TeilnahmeService {
     /**
      * Nimmt die Zusagen eines gesperrten Profils zurueck (S5 Abschnitt 10.1).
      *
-     * <p><b>Weitergereicht und nicht orchestriert:</b> Die Reihenfolge - erst
-     * {@code teilnehmer_version} erhoehen, dann die Zusagen zuruecknehmen - steht im
+     * <p><b>Weitergereicht und nicht orchestriert:</b> Die Reihenfolge - erst die Zaehler
+     * erhoehen, dann die Zusagen zuruecknehmen - steht im
      * {@code TerminService}, der beide Schritte kennt. Zwei Orte fuer diese Reihenfolge waeren
      * einer zu viel; sie ist die ganze Schwierigkeit des Nachtrags.
      *
@@ -165,8 +179,7 @@ public class TeilnahmeService {
      * <h2>Eine Stufenaenderung ist eine Teilnehmeraenderung (A15)</h2>
      * Der Fall ist dem Skillwechsel eines Spielers gleich: Der Teilnehmerkreis bleibt, seine
      * Zusammensetzung nach Staerke nicht. Beide Zaehler steigen deshalb mit - die
-     * Einteilung veraltet, und das Generierungskontingent oeffnet sich neu (die Aenderung
-     * ist eine ausdruecklich genannte Ausnahme der Absage-Regel) - <b>aber nur fuer
+     * Einteilung veraltet, und das Generierungskontingent oeffnet sich neu - <b>aber nur fuer
      * diesen einen Termin</b>: Der Endpunkt spricht eine einzelne Teilnahme an, nicht alle
      * Meldungen dieses Gastnamens. Ein gleicher Name an einem anderen Termin kann eine ganz
      * andere Person sein; Gastnamen sind je Termin eindeutig, nicht darueber hinaus.
@@ -227,10 +240,14 @@ public class TeilnahmeService {
      * {@code 409}, nicht mit {@code 204}.
      *
      * <h2>Zaehler</h2>
-     * Nur {@code teilnehmer_version} steigt, nicht {@code kontingent_version} (Regel vom
-     * 22.10.2026: Eine Absage oeffnet kein Kontingent). Die Einteilung gilt danach als
-     * veraltet, die Warteschlange rueckt beim naechsten Abruf nach - sie ist abgeleitet und
-     * muss nicht angefasst werden.
+     * {@code teilnehmer_version} steigt immer: Die Einteilung gilt danach als veraltet, die
+     * Warteschlange rueckt beim naechsten Abruf nach - sie ist abgeleitet und muss nicht
+     * angefasst werden. {@code kontingent_version} steigt mit, wenn der Gast <b>in der
+     * Besetzung</b> stand (Regel vom 28.11.2026, wie bei der eigenen Absage in
+     * {@link #rueckmeldung}); wartete er, bleibt das Kontingent, wie es ist. Das ist der
+     * gemeldete Fall, der die Regel ausgeloest hat: Neun Zusagen bei acht Plaetzen, die Teams
+     * sind eingeteilt, ein Gast faellt weg - die Einteilung ist veraltet, aber niemand konnte
+     * neu generieren.
      *
      * <h2>Wiederholbar</h2>
      * Ist die Teilnahme schon eine Absage, antwortet der Dienst ohne Fehler und aendert
@@ -273,7 +290,8 @@ public class TeilnahmeService {
 
         pruefeOffen(termin);
 
-        GastAbsageErgebnis ergebnis = teilnahmeRepository.gastAbsagen(terminId, gastName);
+        GastAbsageErgebnis ergebnis = teilnahmeRepository.gastAbsagen(
+                terminId, gastName, configService.lesen().getMaxTeilnehmer());
 
         switch (ergebnis) {
             case KEINE_TEILNAHME -> throw new FachlicherFehler(Fehlercode.INHALT_NICHT_GEFUNDEN,
@@ -282,19 +300,41 @@ public class TeilnahmeService {
                 // Nichts zu tun und nichts zu belegen: Der Zustand, den der Aufrufer wollte,
                 // besteht bereits.
             }
-            case ABGESAGT -> {
-                // In derselben Transaktion wie die Aenderung - sonst gaelte eine Einteilung als
-                // aktuell, obwohl der Kreis schon ein anderer ist. Nur die Veraltung, nicht das
-                // Kontingent: Eine Absage verschafft niemandem einen weiteren Lauf.
-                terminRepository.teilnehmerVersionErhoehen(terminId);
-
-                Map<String, Object> details = new LinkedHashMap<>();
-                details.put("gastName", gastName);
-
-                auditService.protokolliere(adminSpielerId, clientIp, AuditAktion.GAST_ABGESAGT,
-                        ENTITAET, terminId, details);
-            }
+            case ABGESAGT_AUS_BESETZUNG -> gastAbsageVerbuchen(terminId, gastName, true,
+                    adminSpielerId, clientIp);
+            case ABGESAGT_WARTEND -> gastAbsageVerbuchen(terminId, gastName, false,
+                    adminSpielerId, clientIp);
         }
+    }
+
+    /**
+     * Schreibt die Folgen einer vollzogenen Gast-Absage fort: Zaehler und Protokoll.
+     *
+     * <p>In derselben Transaktion wie die Aenderung - sonst gaelte eine Einteilung als aktuell,
+     * obwohl der Kreis schon ein anderer ist. Welche Zaehler steigen, entscheidet der Aufrufer
+     * ueber {@code ausBesetzung}; der Protokolleintrag ist in beiden Faellen derselbe, denn die
+     * Handlung des Admins ist dieselbe.
+     *
+     * @param terminId       betroffener Termin
+     * @param gastName       abgesagter Gast
+     * @param ausBesetzung   {@code true}, wenn der Gast vor der Absage in der Besetzung stand;
+     *                       dann oeffnet sich das Generierungskontingent
+     * @param adminSpielerId Profil-Id des handelnden Admins, fuer das Protokoll
+     * @param clientIp       Adresse des Aufrufers, fuer das Protokoll
+     */
+    private void gastAbsageVerbuchen(Long terminId, String gastName, boolean ausBesetzung,
+                                     Long adminSpielerId, String clientIp) {
+        if (ausBesetzung) {
+            terminRepository.teilnehmerUndKontingentVersionErhoehen(terminId);
+        } else {
+            terminRepository.teilnehmerVersionErhoehen(terminId);
+        }
+
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("gastName", gastName);
+
+        auditService.protokolliere(adminSpielerId, clientIp, AuditAktion.GAST_ABGESAGT,
+                ENTITAET, terminId, details);
     }
 
     // ------------------------------------------------------------------ Uebersicht

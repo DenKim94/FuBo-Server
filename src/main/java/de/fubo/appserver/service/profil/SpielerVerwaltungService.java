@@ -256,9 +256,10 @@ public class SpielerVerwaltungService {
         if (blockieren) {
             sessionService.widerrufenFuerSpieler(spielerId);
             // Nachtrag aus S4, entschieden am 31.08.2026 (S5, 0.4 Punkt 1): Ein gesperrtes
-            // Profil behaelt seine Zusagen nicht. Die Reihenfolge - erst die
-            // teilnehmer_version erhoehen, dann die Zusagen zuruecknehmen - liegt im
-            // TerminService; falsch herum waere sie lauffaehig und wirkungslos.
+            // Profil behaelt seine Zusagen nicht. Die Reihenfolge - erst die Zaehler
+            // erhoehen, dann die Zusagen zuruecknehmen - liegt im TerminService; falsch herum
+            // waere sie lauffaehig und wirkungslos. Das saveAndFlush oben hat aktiv = false
+            // schon geschrieben; die Positionsabfrage dort filtert deshalb nicht nach aktiv.
             details.put("zusagenZurueckgenommen", terminService.sperrungNachtragen(spielerId));
         }
         profilStammdatenCache.verwerfen();

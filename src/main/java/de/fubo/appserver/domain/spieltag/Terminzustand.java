@@ -20,8 +20,9 @@ package de.fubo.appserver.domain.spieltag;
  *                          Teilnehmeraenderung, auch bei einer Absage. Der Lauf prueft ihn am
  *                          Ende gegen, und er bestimmt das Veraltet-Kennzeichen
  * @param kontingentVersion Schluesselteil des Kontingents (A15, Ergaenzung vom 22.10.2026);
- *                          steigt nur bei einer neuen Zusage, einer Skill- oder einer
- *                          Gast-Stufen-Aenderung - <b>nicht</b> bei einer Absage
+ *                          steigt bei einer neuen Zusage, einer Skill- oder einer
+ *                          Gast-Stufen-Aenderung und bei einer Absage aus der Besetzung
+ *                          (28.11.2026) - <b>nicht</b> bei der Absage eines Wartenden
  */
 public record Terminzustand(TerminStatus status, boolean teamsFixiert,
                             int teilnehmerVersion, int kontingentVersion) {

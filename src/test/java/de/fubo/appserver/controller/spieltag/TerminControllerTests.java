@@ -373,20 +373,23 @@ class TerminControllerTests {
                 .as("Auch eine Absage aendert den Teilnehmerkreis")
                 .isEqualTo(2);
         assertThat(kontingentVersion(terminId))
-                .as("Die Absage oeffnet das Generierungskontingent nicht (22.10.2026)")
-                .isEqualTo(1);
+                .as("Die einzige Zusage stand in der Besetzung - ihre Absage oeffnet (28.11.2026)")
+                .isEqualTo(2);
     }
 
     /**
-     * Nur eine <b>neue</b> Zusage steigert {@code kontingent_version}: nicht die wiederholte,
-     * wohl aber die Zusage nach einer Absage (22.10.2026).
+     * {@code kontingent_version} folgt der <b>Besetzung</b>: Sie steigt bei einer neuen Zusage
+     * und bei der Absage einer Zusage aus der Besetzung, nicht bei Wiederholungen (22.10.2026,
+     * erweitert am 28.11.2026).
      *
      * <p>Die Unterscheidung trifft eine einzige SQL-Anweisung, die den Zustand vor dem Upsert
      * liest; ein getrenntes Lesen davor waere bei gleichzeitigen Meldungen nicht verlaesslich.
-     * Die {@code teilnehmer_version} steigt dagegen bei jeder Meldung.
+     * Die {@code teilnehmer_version} steigt dagegen bei jeder Meldung. Der Spieler ist allein
+     * und steht damit auf Platz 1, also in der Besetzung; die Absage eines Wartenden pruefen
+     * {@code TeamGeneratorTests}.
      */
     @Test
-    void nurEineNeueZusageSteigertDieKontingentVersion() throws Exception {
+    void dieKontingentVersionFolgtDerBesetzung() throws Exception {
         Long terminId = terminAnlegen(LocalDate.now().plusDays(BASIS_TAGE + 31), null);
         String token = sitzungFuer(spielerId(0));
 
@@ -397,14 +400,31 @@ class TerminControllerTests {
         assertThat(kontingentVersion(terminId)).as("wiederholte Zusage").isEqualTo(1);
 
         rueckmeldung(token, terminId, false).andExpect(status().isNoContent());
-        assertThat(kontingentVersion(terminId)).as("Absage").isEqualTo(1);
+        assertThat(kontingentVersion(terminId)).as("Absage aus der Besetzung").isEqualTo(2);
 
         rueckmeldung(token, terminId, false).andExpect(status().isNoContent());
-        assertThat(kontingentVersion(terminId)).as("wiederholte Absage").isEqualTo(1);
+        assertThat(kontingentVersion(terminId)).as("wiederholte Absage").isEqualTo(2);
 
         rueckmeldung(token, terminId, true).andExpect(status().isNoContent());
-        assertThat(kontingentVersion(terminId)).as("Zusage nach Absage").isEqualTo(2);
+        assertThat(kontingentVersion(terminId)).as("Zusage nach Absage").isEqualTo(3);
         assertThat(teilnehmerVersion(terminId)).as("jede Meldung zaehlt hier").isEqualTo(5);
+    }
+
+    /**
+     * Eine Absage ohne vorherige Zusage aendert die Besetzung nicht und oeffnet nichts
+     * (28.11.2026).
+     *
+     * <p>Die Zeile entsteht erst mit der Absage; {@code vorher} findet nichts. Die
+     * {@code teilnehmer_version} steigt trotzdem - wie bei jeder Rueckmeldung.
+     */
+    @Test
+    void eineAbsageOhneZusageOeffnetDasKontingentNicht() throws Exception {
+        Long terminId = terminAnlegen(LocalDate.now().plusDays(BASIS_TAGE + 32), null);
+
+        rueckmeldung(sitzungFuer(spielerId(0)), terminId, false).andExpect(status().isNoContent());
+
+        assertThat(teilnehmerVersion(terminId)).isEqualTo(1);
+        assertThat(kontingentVersion(terminId)).isZero();
     }
 
     /**

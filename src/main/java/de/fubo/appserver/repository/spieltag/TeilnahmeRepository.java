@@ -3,10 +3,13 @@ package de.fubo.appserver.repository.spieltag;
 import de.fubo.appserver.domain.auth.GastStufe;
 import de.fubo.appserver.domain.spieltag.Absageeintrag;
 import de.fubo.appserver.domain.spieltag.GastAbsageErgebnis;
+import de.fubo.appserver.domain.spieltag.Rueckmeldungsergebnis;
 import de.fubo.appserver.domain.spieltag.Teilnehmereintrag;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -50,25 +53,51 @@ public class TeilnahmeRepository {
      * korrigiert, seinen Platz an alle, die in der Zwischenzeit nichts getan haben.
      *
      * <h2>Die Antwort sagt, ob es eine <i>neue</i> Zusage war</h2>
-     * Ergaenzung vom 22.10.2026 (A15): Nur eine neue Zusage oeffnet das Generierungskontingent
-     * wieder, eine Absage und eine wiederholte Zusage nicht. {@code vorher} liest den Stand
+     * Ergaenzung vom 22.10.2026 (A15): Eine neue Zusage oeffnet das Generierungskontingent
+     * wieder, eine wiederholte Zusage nicht; seit dem 28.11.2026 auch eine Absage aus der
+     * Besetzung (naechster Abschnitt). {@code vorher} liest den Stand
      * <b>vor</b> der Anweisung - alle Teile einer {@code WITH}-Anweisung sehen denselben
      * Schnappschuss -, {@code neu} schreibt. So kommen Schreiben und Vorher-Wert aus einem
      * einzigen Zugriff, ohne Fenster dazwischen; dieselbe Idee wie beim Selbstverbund in
      * {@link #SQL_GAST_STUFE}. <b>Neu heisst:</b> jetzt zugesagt und vorher nicht - ohne Zeile
      * oder mit Absage.
      *
-     * <p><b>Bekannte Grenze:</b> Druecken zwei Aufrufe desselben Spielers gleichzeitig auf
+     * <h2>... und ob eine Absage die Besetzung verlassen hat (28.11.2026)</h2>
+     * Seit der Entscheidung vom 28.11.2026 oeffnet auch eine Absage das Kontingent, wenn die
+     * zurueckgenommene Zusage <b>in der Besetzung</b> stand: auf einer Position bis
+     * {@code :maxTeilnehmer}. Die Einteilung passt dann nicht mehr - ein Eingeteilter fehlt, ein
+     * Wartender rueckt nach. Die Absage einer wartenden Zusage aendert die Besetzung nicht.
+     * <b>{@code reihe} nummeriert die Zusagen wie {@link #SQL_UEBERSICHT} und
+     * {@code AufstellungRepository}</b> ({@code ORDER BY gemeldet_am, id}); {@code vorher} holt
+     * die Position der eigenen Zeile dazu. Weil alle Teile denselben Schnappschuss sehen, ist das
+     * die Position <b>vor</b> der Absage - danach stuende die Zeile gar nicht mehr in der Reihe.
+     * {@code :maxTeilnehmer} kommt frisch aus {@code ConfigService}, wie in der Uebersicht.
+     *
+     * <p>Die Reihe filtert gesperrte Profile nicht heraus, anders als die Aufstellung. Fuer
+     * einen Termin, der Rueckmeldungen annimmt, ist das dasselbe: Das Sperren nimmt alle
+     * kuenftigen Zusagen zurueck, und ein gesperrtes Profil kann sich nicht anmelden.
+     *
+     * <p><b>Bekannte Grenzen:</b> Druecken zwei Aufrufe desselben Spielers gleichzeitig auf
      * "Zusage", sehen beide den Stand ohne Zeile, und beide melden "neu". Folge ist eine
      * ueberzaehlige Oeffnung des Kontingents durch genau diesen Spieler - ein Zaehler, der
-     * einmal zu viel steigt, kein Datenverlust.
+     * einmal zu viel steigt, kein Datenverlust. Sagen zwei Teilnehmer gleichzeitig ab, sehen
+     * beide dieselbe Reihe: Eine Zusage auf Position {@code maxTeilnehmer + 1} gilt dann als
+     * wartend, obwohl sie durch die andere Absage gerade nachrueckt. Das Kontingent oeffnet
+     * sich dann womoeglich einmal zu wenig - die andere Absage oeffnet es ohnehin, und die
+     * naechste Aenderung erst recht. Kein Datenverlust; bewusst nicht geloest.
      */
     private static final String SQL_RUECKMELDUNG_SPIELER = """
-            WITH vorher AS (
-                SELECT zusage
+            WITH reihe AS (
+                SELECT id, row_number() OVER (ORDER BY gemeldet_am, id) AS position
                   FROM spieltag.teilnahme
-                 WHERE termin_id  = :terminId
-                   AND spieler_id = :spielerId
+                 WHERE termin_id = :terminId
+                   AND zusage
+            ), vorher AS (
+                SELECT tn.zusage, r.position
+                  FROM spieltag.teilnahme tn
+                  LEFT JOIN reihe r ON r.id = tn.id
+                 WHERE tn.termin_id  = :terminId
+                   AND tn.spieler_id = :spielerId
             ), neu AS (
                 INSERT INTO spieltag.teilnahme (termin_id, spieler_id, zusage, gemeldet_am)
                 VALUES (:terminId, :spielerId, :zusage, now())
@@ -80,7 +109,11 @@ public class TeilnahmeRepository {
                 RETURNING zusage
             )
             SELECT (SELECT zusage FROM neu)
-                   AND NOT COALESCE((SELECT zusage FROM vorher), false) AS neue_zusage
+                   AND NOT COALESCE((SELECT zusage FROM vorher), false) AS neue_zusage,
+                   COALESCE((SELECT zusage FROM vorher), false)
+                   AND NOT (SELECT zusage FROM neu)
+                   AND COALESCE((SELECT position FROM vorher) <= :maxTeilnehmer, false)
+                       AS besetzung_verlassen
             """;
 
     /**
@@ -102,15 +135,22 @@ public class TeilnahmeRepository {
      * an und stuft sich anders ein, gilt die neue Stufe ab seiner naechsten Rueckmeldung -
      * und damit auch dann, wenn der Admin sie zwischenzeitlich korrigiert hatte.
      *
-     * <p><b>Die Antwort sagt wie beim Spieler, ob es eine neue Zusage war</b> - Begruendung
-     * und bekannte Grenze stehen an {@link #SQL_RUECKMELDUNG_SPIELER}.
+     * <p><b>Die Antwort sagt wie beim Spieler, ob es eine neue Zusage war und ob eine Absage die
+     * Besetzung verlassen hat</b> - Begruendung und bekannte Grenzen stehen an
+     * {@link #SQL_RUECKMELDUNG_SPIELER}.
      */
     private static final String SQL_RUECKMELDUNG_GAST = """
-            WITH vorher AS (
-                SELECT zusage
+            WITH reihe AS (
+                SELECT id, row_number() OVER (ORDER BY gemeldet_am, id) AS position
                   FROM spieltag.teilnahme
                  WHERE termin_id = :terminId
-                   AND gast_name = :gastName
+                   AND zusage
+            ), vorher AS (
+                SELECT tn.zusage, r.position
+                  FROM spieltag.teilnahme tn
+                  LEFT JOIN reihe r ON r.id = tn.id
+                 WHERE tn.termin_id = :terminId
+                   AND tn.gast_name = :gastName
             ), neu AS (
                 INSERT INTO spieltag.teilnahme (termin_id, gast_name, gast_stufe, zusage, gemeldet_am)
                 VALUES (:terminId, :gastName, :gastStufe, :zusage, now())
@@ -123,7 +163,11 @@ public class TeilnahmeRepository {
                 RETURNING zusage
             )
             SELECT (SELECT zusage FROM neu)
-                   AND NOT COALESCE((SELECT zusage FROM vorher), false) AS neue_zusage
+                   AND NOT COALESCE((SELECT zusage FROM vorher), false) AS neue_zusage,
+                   COALESCE((SELECT zusage FROM vorher), false)
+                   AND NOT (SELECT zusage FROM neu)
+                   AND COALESCE((SELECT position FROM vorher) <= :maxTeilnehmer, false)
+                       AS besetzung_verlassen
             """;
 
     /**
@@ -291,16 +335,32 @@ public class TeilnahmeRepository {
      * abgesagt, oder zurueckgenommen. Alles in einem Zugriff, ohne Fenster zwischen Lesen und
      * Schreiben.
      *
+     * <h2>Aus der Besetzung oder aus der Warteschlange (28.11.2026)</h2>
+     * {@code reihe} nummeriert die Zusagen wie {@link #SQL_RUECKMELDUNG_SPIELER}, {@code ziel}
+     * nimmt die Position des Gastes mit - aus demselben Schnappschuss, also vor der Absage.
+     * {@code aus_besetzung} sagt, ob er auf einer Position bis {@code :maxTeilnehmer} stand;
+     * der Dienst oeffnet dann das Kontingent. <b>Ausgewertet wird der Wert nur, wenn
+     * {@code geaendert} eine Zeile meldet</b>: Hat der Gast im selben Augenblick selbst
+     * abgesagt, ist der Ausgang {@code BEREITS_ABGESAGT}, und seine eigene Absage hat das
+     * Kontingent bereits geoeffnet. Die bekannte Grenze zweier gleichzeitiger Absagen steht an
+     * {@link #SQL_RUECKMELDUNG_SPIELER}.
+     *
      * <p>{@code gemeldet_am} bleibt unberuehrt - wie bei der eigenen Absage; sie steht ohnehin
      * nicht in der Reihenfolge. {@code version} steigt mit, wie bei jedem per SQL
      * geaenderten Stand.
      */
     private static final String SQL_GAST_ABSAGEN = """
-            WITH ziel AS (
-                SELECT id
+            WITH reihe AS (
+                SELECT id, row_number() OVER (ORDER BY gemeldet_am, id) AS position
                   FROM spieltag.teilnahme
                  WHERE termin_id = :terminId
-                   AND gast_name = :gastName
+                   AND zusage
+            ), ziel AS (
+                SELECT tn.id, r.position
+                  FROM spieltag.teilnahme tn
+                  LEFT JOIN reihe r ON r.id = tn.id
+                 WHERE tn.termin_id = :terminId
+                   AND tn.gast_name = :gastName
             ), geaendert AS (
                 UPDATE spieltag.teilnahme tn
                    SET zusage  = false,
@@ -311,7 +371,8 @@ public class TeilnahmeRepository {
                 RETURNING tn.id
             )
             SELECT (SELECT count(*) FROM ziel)      AS vorhanden,
-                   (SELECT count(*) FROM geaendert) AS geaendert
+                   (SELECT count(*) FROM geaendert) AS geaendert,
+                   COALESCE((SELECT position FROM ziel) <= :maxTeilnehmer, false) AS aus_besetzung
             """;
 
     /**
@@ -355,8 +416,9 @@ public class TeilnahmeRepository {
     /**
      * Setzt die Zusagen eines Profils fuer kuenftige, geplante Termine auf Absage.
      *
-     * <p><b>Der Aufrufer erhoeht vorher {@code teilnehmer_version}</b> - danach findet die
-     * Suche dort nichts mehr, weil sie ueber {@code EXISTS (... AND tn.zusage)} laeuft.
+     * <p><b>Der Aufrufer erhoeht vorher die Zaehler</b> ({@code versionenErhoehenFuerSperrung}) -
+     * danach findet die Suche dort nichts mehr, weil sie ueber {@code EXISTS (... AND tn.zusage)}
+     * laeuft, und die Position in der Besetzung liesse sich nicht mehr bestimmen.
      *
      * @param spielerId gesperrtes Profil
      * @param jetzt     Vergleichszeitpunkt aus der {@code Clock}-Bean
@@ -372,43 +434,62 @@ public class TeilnahmeRepository {
     /**
      * Traegt die Rueckmeldung eines Spielers ein oder aendert sie.
      *
-     * @param terminId  betroffener Termin
-     * @param spielerId Profil des Meldenden
-     * @param zusage    {@code true} Zusage, {@code false} Absage
-     * @return {@code true}, wenn das eine <b>neue</b> Zusage war: jetzt zugesagt, vorher nicht
-     *         (keine Zeile oder Absage). {@code false} bei einer Absage und bei einer
-     *         wiederholten Zusage
+     * @param terminId      betroffener Termin
+     * @param spielerId     Profil des Meldenden
+     * @param zusage        {@code true} Zusage, {@code false} Absage
+     * @param maxTeilnehmer Grenze der Besetzung aus {@code ConfigService}, frisch gelesen
+     * @return ob es eine <b>neue</b> Zusage war (jetzt zugesagt, vorher nicht) und ob eine
+     *         Absage eine Zusage aus der Besetzung zurueckgenommen hat; beides {@code false}
+     *         bei einer wiederholten Zusage, einer wiederholten Absage und der Absage einer
+     *         wartenden Zusage
      */
-    public boolean rueckmeldungSpieler(Long terminId, Long spielerId, boolean zusage) {
-        Boolean neueZusage = jdbc.sql(SQL_RUECKMELDUNG_SPIELER)
+    public Rueckmeldungsergebnis rueckmeldungSpieler(Long terminId, Long spielerId, boolean zusage,
+                                                     int maxTeilnehmer) {
+        return jdbc.sql(SQL_RUECKMELDUNG_SPIELER)
                 .param("terminId", terminId)
                 .param("spielerId", spielerId)
                 .param("zusage", zusage)
-                .query(Boolean.class)
+                .param("maxTeilnehmer", maxTeilnehmer)
+                .query(TeilnahmeRepository::rueckmeldungsergebnis)
                 .single();
-        return Boolean.TRUE.equals(neueZusage);
     }
 
     /**
      * Traegt die Rueckmeldung eines Gastes ein oder aendert sie.
      *
-     * @param terminId  betroffener Termin
-     * @param gastName  Name aus der Sitzung, nie aus dem Anfragekoerper
-     * @param gastStufe Selbsteinschaetzung aus der Sitzung; wird in die Zeile kopiert
-     * @param zusage    {@code true} Zusage, {@code false} Absage
-     * @return {@code true}, wenn das eine <b>neue</b> Zusage war - wie bei
-     *         {@link #rueckmeldungSpieler}
+     * @param terminId      betroffener Termin
+     * @param gastName      Name aus der Sitzung, nie aus dem Anfragekoerper
+     * @param gastStufe     Selbsteinschaetzung aus der Sitzung; wird in die Zeile kopiert
+     * @param zusage        {@code true} Zusage, {@code false} Absage
+     * @param maxTeilnehmer Grenze der Besetzung aus {@code ConfigService}, frisch gelesen
+     * @return wie bei {@link #rueckmeldungSpieler}
      */
-    public boolean rueckmeldungGast(Long terminId, String gastName, GastStufe gastStufe,
-                                    boolean zusage) {
-        Boolean neueZusage = jdbc.sql(SQL_RUECKMELDUNG_GAST)
+    public Rueckmeldungsergebnis rueckmeldungGast(Long terminId, String gastName,
+                                                  GastStufe gastStufe, boolean zusage,
+                                                  int maxTeilnehmer) {
+        return jdbc.sql(SQL_RUECKMELDUNG_GAST)
                 .param("terminId", terminId)
                 .param("gastName", gastName)
                 .param("gastStufe", gastStufe.name())
                 .param("zusage", zusage)
-                .query(Boolean.class)
+                .param("maxTeilnehmer", maxTeilnehmer)
+                .query(TeilnahmeRepository::rueckmeldungsergebnis)
                 .single();
-        return Boolean.TRUE.equals(neueZusage);
+    }
+
+    /**
+     * Liest das Ergebnis einer Rueckmeldeanweisung.
+     *
+     * <p>{@code getBoolean} liefert fuer {@code NULL} {@code false}. Beide Spalten sind nie
+     * {@code NULL} - {@code neu} liefert immer eine Zeile, und die Vorher-Werte stehen in
+     * {@code COALESCE} -, die Abbildung bleibt aber auch sonst auf der sicheren Seite: Ein
+     * fehlender Wert oeffnet nichts.
+     */
+    private static Rueckmeldungsergebnis rueckmeldungsergebnis(ResultSet rs, int zeile)
+            throws SQLException {
+        return new Rueckmeldungsergebnis(
+                rs.getBoolean("neue_zusage"),
+                rs.getBoolean("besetzung_verlassen"));
     }
 
     /**
@@ -500,25 +581,32 @@ public class TeilnahmeRepository {
      * Nimmt die Zusage eines Gastes zurueck und laesst Stufe, Name und Meldezeit stehen.
      *
      * <p>Der Aufrufer prueft vorher, ob der Termin noch Rueckmeldungen annimmt, und erhoeht
-     * danach nur bei {@link GastAbsageErgebnis#ABGESAGT} die Zaehler und schreibt das Protokoll.
+     * danach bei einem der beiden {@code ABGESAGT_*}-Ausgaenge die Zaehler und schreibt das
+     * Protokoll.
      *
-     * @param terminId betroffener Termin
-     * @param gastName Gastname, zeichengenau wie in der Zeile
+     * @param terminId      betroffener Termin
+     * @param gastName      Gastname, zeichengenau wie in der Zeile
+     * @param maxTeilnehmer Grenze der Besetzung aus {@code ConfigService}, frisch gelesen
      * @return {@link GastAbsageErgebnis#KEINE_TEILNAHME}, wenn es die Zeile nicht gibt;
      *         {@link GastAbsageErgebnis#BEREITS_ABGESAGT}, wenn sie schon eine Absage war;
-     *         sonst {@link GastAbsageErgebnis#ABGESAGT}
+     *         sonst {@link GastAbsageErgebnis#ABGESAGT_AUS_BESETZUNG} oder
+     *         {@link GastAbsageErgebnis#ABGESAGT_WARTEND} je nach Position vor der Absage
      */
-    public GastAbsageErgebnis gastAbsagen(Long terminId, String gastName) {
+    public GastAbsageErgebnis gastAbsagen(Long terminId, String gastName, int maxTeilnehmer) {
         return jdbc.sql(SQL_GAST_ABSAGEN)
                 .param("terminId", terminId)
                 .param("gastName", gastName)
+                .param("maxTeilnehmer", maxTeilnehmer)
                 .query((rs, zeile) -> {
                     if (rs.getLong("vorhanden") == 0) {
                         return GastAbsageErgebnis.KEINE_TEILNAHME;
                     }
-                    return rs.getLong("geaendert") > 0
-                            ? GastAbsageErgebnis.ABGESAGT
-                            : GastAbsageErgebnis.BEREITS_ABGESAGT;
+                    if (rs.getLong("geaendert") == 0) {
+                        return GastAbsageErgebnis.BEREITS_ABGESAGT;
+                    }
+                    return rs.getBoolean("aus_besetzung")
+                            ? GastAbsageErgebnis.ABGESAGT_AUS_BESETZUNG
+                            : GastAbsageErgebnis.ABGESAGT_WARTEND;
                 })
                 .single();
     }

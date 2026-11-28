@@ -542,9 +542,10 @@ class TerminVerwaltungControllerTests {
      * Der Admin sagt fuer einen Gast ab - und aendert damit nur die Zusage.
      *
      * <p>Stufe und Meldezeit bleiben (die Meldezeit steht bei einer eigenen Absage ebenso
-     * unberuehrt). Der Vorgang zaehlt als Teilnehmeraenderung, oeffnet aber das Kontingent
-     * <b>nicht</b>: Wer abspringt, ist keine Aenderung der Bewertung, und eine Absage
-     * bringt den Generator nicht auf neue Gedanken (A15, 22.10.2026).
+     * unberuehrt). Der Vorgang zaehlt als Teilnehmeraenderung, und weil der Gast in der
+     * Besetzung stand (zwei Zusagen bei {@code maxTeilnehmer = 22}), oeffnet er auch das
+     * Kontingent (A15, Regel vom 28.11.2026). Den wartenden Gast prueft
+     * {@code TeamGeneratorTests}.
      *
      * <p>Der zweite Gast prueft, dass nur die angesprochene Zeile betroffen ist.
      */
@@ -576,8 +577,8 @@ class TerminVerwaltungControllerTests {
                 .isTrue();
         assertThat(teilnehmerVersion(terminId)).isEqualTo(vorher + 1);
         assertThat(kontingentVersion(terminId))
-                .as("Eine Absage oeffnet das Generierungskontingent nicht")
-                .isEqualTo(kontingentVorher);
+                .as("Eine Absage aus der Besetzung oeffnet das Generierungskontingent")
+                .isEqualTo(kontingentVorher + 1);
     }
 
     /** Das Protokoll haelt den Gastnamen fest; Entitaet ist der Termin. */
@@ -607,12 +608,16 @@ class TerminVerwaltungControllerTests {
         gastTeilnahmeAnlegen(terminId, "Testgast Nora", "MITTEL");
         gastAbsagen(terminId, "Testgast Nora").andExpect(status().isNoContent());
         int teilnehmerNach = teilnehmerVersion(terminId);
+        int kontingentNach = kontingentVersion(terminId);
         Object zeilenVersion = jdbc.queryForObject(
                 "SELECT version FROM spieltag.teilnahme WHERE termin_id = ?", Object.class, terminId);
 
         gastAbsagen(terminId, "Testgast Nora").andExpect(status().isNoContent());
 
         assertThat(teilnehmerVersion(terminId)).isEqualTo(teilnehmerNach);
+        assertThat(kontingentVersion(terminId))
+                .as("Die wiederholte Absage oeffnet nichts, obwohl die erste aus der Besetzung kam")
+                .isEqualTo(kontingentNach);
         assertThat(jdbc.queryForObject(
                 "SELECT version FROM spieltag.teilnahme WHERE termin_id = ?", Object.class, terminId))
                 .isEqualTo(zeilenVersion);

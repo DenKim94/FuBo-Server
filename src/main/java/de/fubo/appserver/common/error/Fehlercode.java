@@ -232,10 +232,11 @@ public enum Fehlercode {
      *
      * <p>Massgeblich ist {@code configs.app_config.anz_team_generator}, gezaehlt <b>je Nutzer,
      * je Termin und je {@code kontingent_version}</b>. Das Kontingent wird nie zurueckgesetzt,
-     * sondern durch einen neuen Schluessel umgangen: Sagt jemand neu zu oder aendert der Admin
-     * einen Skillwert oder eine Gast-Stufe eines Teilnehmers, steigt der Zaehler, und dieselbe
-     * Person darf wieder generieren. <b>Eine Absage oeffnet das Kontingent nicht</b> (A15,
-     * Ergaenzung vom 22.10.2026) - sie verkleinert den Kreis, statt etwas Neues zu liefern.
+     * sondern durch einen neuen Schluessel umgangen: Sagt jemand neu zu, sagt jemand aus der
+     * Besetzung ab oder aendert der Admin einen Skillwert oder eine Gast-Stufe eines
+     * Teilnehmers, steigt der Zaehler, und dieselbe Person darf wieder generieren. <b>Die Absage
+     * einer wartenden Zusage oeffnet das Kontingent nicht</b> (A15, Regel vom 28.11.2026) - die
+     * Besetzung bleibt dieselbe.
      *
      * <p>{@code 409} und nicht {@code 429}: Es ist keine Drosselung ueber die Zeit, sondern ein
      * Zustand, der sich mit dem Teilnehmerkreis aendert - ein {@code Retry-After} liesse sich

@@ -593,8 +593,9 @@ public class TerminService {
      * Einteilung als aktuell gekennzeichnet, obwohl sie es nicht mehr ist - und das
      * Generierungskontingent bliebe verbraucht. Beide Zaehler steigen: {@code teilnehmer_version}
      * fuer das Veraltet-Kennzeichen, {@code kontingent_version} fuer das Kontingent (Aenderung
-     * vom 22.10.2026: Ein Skillwechsel gehoert neben der neuen Zusage zu den zwei Ausloesern,
-     * die das Kontingent oeffnen; eine Absage oder Sperrung tut es nicht).
+     * vom 22.10.2026: Ein Skillwechsel oeffnet das Kontingent wie eine neue Zusage und eine
+     * Gast-Stufenaenderung; seit dem 28.11.2026 auch eine Absage oder Sperrung aus der
+     * Besetzung, siehe {@link #sperrungNachtragen}).
      *
      * <h2>Warum die Methode hier liegt und nicht in der Profilverwaltung</h2>
      * Das Wissen, dass Skillwerte auf Termine wirken, gehoert zum Fachbereich
@@ -616,16 +617,19 @@ public class TerminService {
      * Nimmt die Zusagen eines gesperrten Profils zurueck (S5 Abschnitt 10.1, Nachtrag aus S4).
      *
      * <h2>Die Reihenfolge ist die ganze Schwierigkeit dieses Nachtrags</h2>
-     * <b>Erst die Version erhoehen, dann die Zusagen zuruecknehmen.</b>
-     * {@code teilnehmerVersionErhoehenFuerSpieler} findet die betroffenen Termine ueber
-     * {@code EXISTS (... AND tn.zusage)}. Steht die Zusage schon auf {@code false}, findet es
-     * nichts mehr - die Kontingente blieben verbraucht und bestehende Einteilungen
-     * faelschlich aktuell, obwohl ein Spieler weniger da ist. Falsch herum ist der Code
-     * lauffaehig und wirkungslos; das ist der Fehler, der hier gemacht werden kann.
+     * <b>Erst die Zaehler erhoehen, dann die Zusagen zuruecknehmen.</b>
+     * {@code versionenErhoehenFuerSperrung} findet die betroffenen Termine ueber
+     * {@code EXISTS (... AND tn.zusage)} und bestimmt dort die Position des Profils. Steht die
+     * Zusage schon auf {@code false}, findet es nichts mehr - die Kontingente blieben
+     * verbraucht und bestehende Einteilungen faelschlich aktuell, obwohl ein Spieler weniger da
+     * ist. Falsch herum ist der Code lauffaehig und wirkungslos; das ist der Fehler, der hier
+     * gemacht werden kann.
      *
-     * <p><b>Nur {@code teilnehmer_version} steigt, nicht {@code kontingent_version}</b>
-     * (Aenderung vom 22.10.2026): Die Einteilung veraltet, das Kontingent bleibt, wie es ist -
-     * ein Weggang ist eine Absage und oeffnet nichts.
+     * <p><b>Die Absage-Regel gilt je Termin</b> (Regel vom 28.11.2026): Ein Weggang ist eine
+     * Absage. {@code teilnehmer_version} steigt an jedem betroffenen Termin,
+     * {@code kontingent_version} nur dort, wo das Profil in der Besetzung stand (Position bis
+     * {@code maxTeilnehmer}) - dort rueckt ein Wartender nach, und die Einteilung passt nicht
+     * mehr. {@code maxTeilnehmer} wird frisch gelesen, wie bei jeder Rueckmeldung.
      *
      * <p><b>Derselbe Zeitpunkt fuer beide Schritte</b> - sonst koennte ein Termin dazwischen
      * die Grenze "kuenftig" ueberschreiten und nur von einem der beiden erfasst werden.
@@ -640,7 +644,8 @@ public class TerminService {
     @Transactional
     public int sperrungNachtragen(Long spielerId) {
         LocalDateTime jetzt = LocalDateTime.now(uhr);
-        terminRepository.teilnehmerVersionErhoehenFuerSpieler(spielerId, jetzt);
+        terminRepository.versionenErhoehenFuerSperrung(
+                spielerId, jetzt, configService.lesen().getMaxTeilnehmer());
         return teilnahmeService.zusagenZuruecknehmen(spielerId, jetzt);
     }
 

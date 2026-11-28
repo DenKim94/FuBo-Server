@@ -33,8 +33,9 @@ import java.time.OffsetDateTime;
  * Teilnehmeraenderungen (A15). Die erste steigt bei jedem Schreibvorgang durch Hibernate,
  * die zweite ausschliesslich dann, wenn sich der Teilnehmerkreis aendert.
  *
- * <p><b>Dazu {@code kontingent_version} (V016, 22.10.2026):</b> Sie steigt nur bei einer neuen
- * Zusage, einem Skillwechsel und einer Gast-Stufenaenderung - nicht bei einer Absage - und ist
+ * <p><b>Dazu {@code kontingent_version} (V016, 22.10.2026):</b> Sie steigt bei einer neuen
+ * Zusage, einem Skillwechsel, einer Gast-Stufenaenderung und - seit dem 28.11.2026 - bei einer
+ * Absage aus der Besetzung, nicht bei der Absage eines Wartenden, und ist
  * Teil des Schluessels des Generierungskontingents. Die Spalte ist hier bewusst <b>nicht</b>
  * abgebildet: Sie wird ausschliesslich per nativer SQL-Anweisung (zusammen mit
  * {@code teilnehmer_version}) fortgeschrieben und gelesen.
@@ -94,7 +95,7 @@ public class Termin {
      * bekommt {@code 409 TEAMS_FIXIERT}.
      *
      * <p><b>Ehrlich zu benennen: Es ist grossteils redundant.</b> Nach Terminbeginn nimmt A7
-     * ohnehin keine Rueckmeldung mehr an, und {@code teilnehmerVersionErhoehenFuerSpieler}
+     * ohnehin keine Rueckmeldung mehr an, und {@code versionenErhoehenFuerSperrung}
      * fasst nur kuenftige Termine an - die Version kann nicht mehr steigen, die Einteilung
      * nicht mehr veralten. Was das Flag hinzufuegt, ist Ausdruecklichkeit: ein benennbarer
      * Fehlercode statt eines Scheiterns an einer impliziten Statuspruefung, und ein in der

@@ -883,7 +883,7 @@ class SpielerControllerTests {
      * Die {@code teilnehmer_version} steigt dabei - und zwar <b>bevor</b> die Zusage faellt.
      *
      * <p><b>Die Reihenfolge ist die ganze Schwierigkeit des Nachtrags.</b>
-     * {@code teilnehmerVersionErhoehenFuerSpieler} (Sperren) sucht ueber
+     * {@code versionenErhoehenFuerSperrung} (Sperren) sucht ueber
      * {@code EXISTS (... AND tn.zusage)}; steht die Zusage schon auf {@code false}, findet es
      * nichts mehr. Falsch herum ist der Code lauffaehig und wirkungslos: Die Kontingente
      * blieben verbraucht, bestehende Einteilungen faelschlich aktuell - und dieser Fall waere
@@ -900,19 +900,41 @@ class SpielerControllerTests {
     }
 
     /**
-     * Das Sperren oeffnet das Generierungskontingent <b>nicht</b> (22.10.2026).
+     * Das Sperren oeffnet das Generierungskontingent <b>je Termin</b> dort, wo das Profil in
+     * der Besetzung stand, und nur dort (Regel vom 28.11.2026).
      *
-     * <p>Es ist ein Weggang und damit eine Absage: Die Einteilung veraltet
-     * ({@code teilnehmer_version} steigt), aber niemand bekommt dadurch einen weiteren Lauf.
+     * <p>Es ist ein Weggang und damit eine Absage an jedem kuenftigen Termin: Die Einteilung
+     * veraltet ueberall ({@code teilnehmer_version} steigt), das Kontingent nur, wo ein
+     * Wartender nachrueckt oder ein Eingeteilter fehlt. Am ersten Termin steht das Profil
+     * allein auf Platz 1, am zweiten hinter sechs anderen auf Platz 7 bei sechs Plaetzen.
+     *
+     * <p><b>Der Fall prueft zugleich, dass die Positionsabfrage das gesperrte Profil noch
+     * findet</b>: Die Profilverwaltung hat {@code aktiv = false} vorher festgeschrieben. Ein
+     * Filter auf {@code aktiv} liesse den ersten Termin auf {@code 0} stehen.
+     *
+     * <p>{@code max_teilnehmer} wird vor dem ersten HTTP-Aufruf gesetzt - danach laege die
+     * Konfiguration im Persistence-Context, und die Aenderung bliebe unsichtbar.
      */
     @Test
-    void sperrenOeffnetDasKontingentNicht() throws Exception {
+    void sperrenOeffnetDasKontingentNurInDerBesetzung() throws Exception {
+        jdbc.update("""
+                UPDATE configs.app_config SET max_teilnehmer = 6, version = version + 1 WHERE id = 1
+                """);
         Long spielerId = ersterSpieler();
-        Long terminId = terminMitZusage(LocalDate.now().plusDays(305), spielerId);
+        Long besetzung = terminMitZusage(LocalDate.now().plusDays(305), spielerId);
+        Long wartend = terminMitZusage(LocalDate.now().plusDays(306), weitererSpieler(1));
+        for (int i = 2; i <= 6; i++) {
+            zusageHinzufuegen(wartend, weitererSpieler(i));
+        }
+        zusageHinzufuegen(wartend, spielerId);   // zuletzt - Platz 7, wartet
 
         blockieren(spielerId, true).andExpect(status().isNoContent());
 
-        assertThat(kontingentVersion(terminId)).isZero();
+        assertThat(kontingentVersion(besetzung)).as("in der Besetzung").isEqualTo(1);
+        assertThat(teilnehmerVersion(besetzung)).isEqualTo(1);
+        assertThat(kontingentVersion(wartend)).as("in der Warteschlange").isZero();
+        assertThat(teilnehmerVersion(wartend)).isEqualTo(1);
+        assertThat(zusage(wartend, spielerId)).as("auch die wartende Zusage faellt").isFalse();
     }
 
     /**
@@ -940,6 +962,26 @@ class SpielerControllerTests {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT zusage FROM spieltag.teilnahme WHERE termin_id = ? AND spieler_id = ?
                 """, Boolean.class, terminId, spielerId));
+    }
+
+    /**
+     * Fuegt einem Termin eine Zusage hinzu.
+     *
+     * <p>{@code gemeldet_am} ist {@code now()} und damit innerhalb der Test-Transaktion fuer alle
+     * Zeilen gleich; die Reihenfolge entscheidet dann die {@code id} - wer zuerst eingefuegt
+     * wird, steht weiter vorn.
+     */
+    private void zusageHinzufuegen(Long terminId, Long spielerId) {
+        jdbc.update("""
+                INSERT INTO spieltag.teilnahme (termin_id, spieler_id, zusage) VALUES (?, ?, true)
+                """, terminId, spielerId);
+    }
+
+    /** Ein weiteres aktives Spielerprofil nach Namen; {@code position} 0 ist {@link #ersterSpieler}. */
+    private Long weitererSpieler(int position) {
+        return jdbc.queryForObject(
+                "SELECT id FROM profil.spieler WHERE rolle = 'USER' AND aktiv ORDER BY name LIMIT 1 OFFSET ?",
+                Long.class, position);
     }
 
     /** Legt einen Termin mit einer Zusage dieses Spielers an und liefert die Termin-Id. */

@@ -153,8 +153,9 @@ class TerminRepositoryImpl implements TerminRepositoryCustom {
      * <p><b>Zwei Zaehler, weil zwei Fragen</b> (A15, Ergaenzung vom 22.10.2026):
      * {@code teilnehmer_version} beantwortet "hat sich der Kreis geaendert" und steigt bei
      * jeder Teilnehmeraenderung; {@code kontingent_version} beantwortet "darf wieder
-     * generiert werden" und steigt nur, wenn etwas Neues hinzukommt. <b>Eine Absage erhoeht
-     * nur die erste</b> - sonst oeffnete jeder, der absagt, allen anderen weitere Laeufe.
+     * generiert werden" und steigt nur, wenn sich die Besetzung aendert. <b>Die Absage einer
+     * wartenden Zusage erhoeht nur die erste</b>; eine Absage aus der Besetzung beide (Regel vom
+     * 28.11.2026). Welcher Fall vorliegt, weiss der Aufrufer aus der Rueckmeldeanweisung.
      *
      * <p><b>{@code version} wird mit hochgezaehlt</b>, obwohl es die Spalte des Optimistic
      * Locking ist: Die Regel aus {@code AGENT_SERVER.md} verlangt das fuer jede
@@ -198,8 +199,56 @@ class TerminRepositoryImpl implements TerminRepositoryCustom {
     private static final String SQL_TEILNEHMER_VERSION_SPIELER = """
             UPDATE spieltag.termin t
                SET teilnehmer_version = t.teilnehmer_version + 1,
+                   kontingent_version = t.kontingent_version + 1,
+                   version            = t.version + 1
+             WHERE t.status = 'GEPLANT'
+               AND (t.datum + t.uhrzeit) > :jetzt
+               AND EXISTS (SELECT 1
+                             FROM spieltag.teilnahme tn
+                            WHERE tn.termin_id  = t.id
+                              AND tn.spieler_id = :spielerId
+                              AND tn.zusage)
+            """;
+
+    /**
+     * Die Zaehler beim Sperren eines Profils (Nachtrag aus S4; Regel vom 28.11.2026).
+     *
+     * <p><b>Dieselbe Auswahl der Termine wie {@link #SQL_TEILNEHMER_VERSION_SPIELER}</b> -
+     * kuenftig, geplant, mit Zusage des Profils; die Begruendungen dort gelten hier ebenso.
+     * Verschieden ist nur {@code kontingent_version}: Sie steigt <b>je Termin</b> nur dort, wo
+     * das Profil in der Besetzung steht.
+     *
+     * <h2>Die Position wird je Termin abgeleitet</h2>
+     * Die Unterabfrage nummeriert die Zusagen des Termins ({@code t.id}) wie die
+     * Teilnehmerliste und {@code AufstellungRepository} ({@code ORDER BY gemeldet_am, id}) und
+     * nimmt die Zeile des Profils. Nichts davon ist gespeichert - die Reihenfolge wird nie
+     * gespeichert, sie wird abgeleitet.
+     *
+     * <p><b>Gesperrte Profile werden hier bewusst nicht herausgefiltert</b>
+     * ({@code profil.spieler.aktiv} fehlt in der Unterabfrage). Die Profilverwaltung schreibt
+     * {@code aktiv = false} vor diesem Schritt fest ({@code saveAndFlush}); mit dem Filter fehlte
+     * das gesperrte Profil in seiner eigenen Reihe, und das Kontingent oeffnete sich nirgends.
+     * Andere gesperrte Profile haben an einem kuenftigen Termin keine Zusage mehr.
+     *
+     * <p><b>Zwei Anweisungen statt eines Schalters.</b> Bis zum 28.11.2026 teilten sich Sperren und
+     * Skillaenderung eine Anweisung mit {@code :kontingent}. Danach haette der Schalter nur noch
+     * einen Aufrufer mit {@code true} gehabt - ein Zweig, der nie eintritt, und eine Bedingung,
+     * die beim Lesen nach Absicherung aussieht und nichts prueft. Die Terminauswahl steht
+     * deshalb in beiden Anweisungen wortgleich; aendert sie sich, aendert sie sich in beiden.
+     */
+    private static final String SQL_VERSIONEN_SPERRUNG = """
+            UPDATE spieltag.termin t
+               SET teilnehmer_version = t.teilnehmer_version + 1,
                    kontingent_version = t.kontingent_version
-                                        + CASE WHEN :kontingent THEN 1 ELSE 0 END,
+                       + CASE WHEN (SELECT r.position
+                                      FROM (SELECT spieler_id,
+                                                   row_number() OVER (ORDER BY gemeldet_am, id)
+                                                       AS position
+                                              FROM spieltag.teilnahme
+                                             WHERE termin_id = t.id
+                                               AND zusage) r
+                                     WHERE r.spieler_id = :spielerId) <= :maxTeilnehmer
+                              THEN 1 ELSE 0 END,
                    version            = t.version + 1
              WHERE t.status = 'GEPLANT'
                AND (t.datum + t.uhrzeit) > :jetzt
@@ -482,29 +531,28 @@ class TerminRepositoryImpl implements TerminRepositoryCustom {
     }
 
     @Override
-    public int teilnehmerVersionErhoehenFuerSpieler(Long spielerId, LocalDateTime jetzt) {
-        return versionErhoehenFuerSpieler(spielerId, jetzt, false);
+    public int versionenErhoehenFuerSperrung(Long spielerId, LocalDateTime jetzt,
+                                             int maxTeilnehmer) {
+        return jdbc.sql(SQL_VERSIONEN_SPERRUNG)
+                .param("spielerId", spielerId)
+                .param("jetzt", jetzt)
+                .param("maxTeilnehmer", maxTeilnehmer)
+                .update();
     }
 
     @Override
     public int teilnehmerUndKontingentVersionErhoehenFuerSpieler(Long spielerId,
                                                                  LocalDateTime jetzt) {
-        return versionErhoehenFuerSpieler(spielerId, jetzt, true);
+        return jdbc.sql(SQL_TEILNEHMER_VERSION_SPIELER)
+                .param("spielerId", spielerId)
+                .param("jetzt", jetzt)
+                .update();
     }
 
     /** Eine Anweisung fuer beide Varianten - der Unterschied ist ein einziger Wahrheitswert. */
     private int versionErhoehen(Long terminId, boolean kontingent) {
         return jdbc.sql(SQL_TEILNEHMER_VERSION)
                 .param("terminId", terminId)
-                .param("kontingent", kontingent)
-                .update();
-    }
-
-    private int versionErhoehenFuerSpieler(Long spielerId, LocalDateTime jetzt,
-                                           boolean kontingent) {
-        return jdbc.sql(SQL_TEILNEHMER_VERSION_SPIELER)
-                .param("spielerId", spielerId)
-                .param("jetzt", jetzt)
                 .param("kontingent", kontingent)
                 .update();
     }

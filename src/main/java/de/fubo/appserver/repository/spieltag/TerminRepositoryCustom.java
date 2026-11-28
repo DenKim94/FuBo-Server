@@ -84,8 +84,9 @@ public interface TerminRepositoryCustom {
      * Veraltet-Kennzeichen einer Teameinteilung. <b>Das Kontingent oeffnet er nicht</b>
      * (Ergaenzung vom 22.10.2026): Dafuer ist {@code kontingent_version} zustaendig, und der
      * Aufrufer waehlt bewusst zwischen dieser Methode und
-     * {@link #teilnehmerUndKontingentVersionErhoehen}. Gedacht fuer alles, was den Kreis nur
-     * <i>verkleinert</i> - die Absage.
+     * {@link #teilnehmerUndKontingentVersionErhoehen}. Gedacht fuer alles, was die
+     * <i>Besetzung</i> nicht aendert: die wiederholte Rueckmeldung und die Absage einer
+     * wartenden Zusage (Regel vom 28.11.2026).
      *
      * @param terminId betroffener Termin
      * @return Anzahl geaenderter Zeilen; {@code 0}, wenn es die Id nicht gibt
@@ -96,8 +97,9 @@ public interface TerminRepositoryCustom {
      * Erhoeht {@code teilnehmer_version} <b>und</b> {@code kontingent_version} eines Termins
      * um eins (A15, Ergaenzung vom 22.10.2026).
      *
-     * <p>Fuer jede Aenderung, die etwas Neues in den Kreis bringt und deshalb eine weitere
-     * Einteilung rechtfertigt: eine neue Zusage und die Aenderung einer Gast-Stufe.
+     * <p>Fuer jede Aenderung, die die Besetzung oder ihre Staerke aendert und deshalb eine
+     * weitere Einteilung rechtfertigt: eine neue Zusage, die Aenderung einer Gast-Stufe und,
+     * seit dem 28.11.2026, die Absage einer Zusage aus der Besetzung.
      *
      * @param terminId betroffener Termin
      * @return Anzahl geaenderter Zeilen; {@code 0}, wenn es die Id nicht gibt
@@ -105,20 +107,31 @@ public interface TerminRepositoryCustom {
     int teilnehmerUndKontingentVersionErhoehen(Long terminId);
 
     /**
-     * Erhoeht {@code teilnehmer_version} aller <b>kuenftigen</b> Termine, an denen ein
-     * Spieler zugesagt hat - <b>und nur sie</b> (A15, Nachtrag aus S3, Abschnitt 3.5).
+     * Erhoeht die Zaehler aller <b>kuenftigen</b> Termine, an denen ein Spieler zugesagt hat,
+     * bevor seine Zusagen beim Sperren zurueckgenommen werden (A15, Nachtrag aus S4; Regel vom
+     * 28.11.2026).
      *
-     * <p>Fuer das Sperren: Es nimmt Zusagen zurueck, verhaelt sich also wie eine Absage. Die
-     * Einteilung veraltet, das Kontingent bleibt, wie es ist. Fuer eine Skillaenderung gilt
-     * {@link #teilnehmerUndKontingentVersionErhoehenFuerSpieler}.
+     * <p>Das Sperren verhaelt sich wie eine Absage an jedem dieser Termine. Deshalb gilt die
+     * Absage-Regel <b>je Termin</b>: {@code teilnehmer_version} steigt ueberall,
+     * {@code kontingent_version} nur dort, wo das Profil <b>in der Besetzung</b> stand (Position
+     * bis {@code maxTeilnehmer}); wo es wartete, bleibt das Kontingent, wie es ist. Fuer eine
+     * Skillaenderung gilt {@link #teilnehmerUndKontingentVersionErhoehenFuerSpieler}.
+     *
+     * <p><b>Der Name sagt "Versionen" und nicht "Teilnehmer-Version"</b> (bis zum 28.11.2026
+     * {@code teilnehmerVersionErhoehenFuerSpieler}): Die Methoden tragen den Unterschied im
+     * Namen, und welcher Zaehler hier steigt, entscheidet erst die Position je Termin.
+     *
+     * <p><b>Vor dem Zuruecknehmen aufrufen.</b> Danach steht die Zusage auf {@code false}; die
+     * Suche fand keinen Termin mehr, und die Position liesse sich nicht mehr bestimmen.
      *
      * <p><b>Nur kuenftige Termine.</b> Ein gespieltes Training bleibt unberuehrt.
      *
-     * @param spielerId Profil, dessen Zusagen zurueckgenommen werden
-     * @param jetzt     Vergleichszeitpunkt aus der {@code Clock}-Bean
+     * @param spielerId     Profil, dessen Zusagen zurueckgenommen werden
+     * @param jetzt         Vergleichszeitpunkt aus der {@code Clock}-Bean
+     * @param maxTeilnehmer Grenze der Besetzung aus {@code ConfigService}, frisch gelesen
      * @return Anzahl betroffener Termine
      */
-    int teilnehmerVersionErhoehenFuerSpieler(Long spielerId, LocalDateTime jetzt);
+    int versionenErhoehenFuerSperrung(Long spielerId, LocalDateTime jetzt, int maxTeilnehmer);
 
     /**
      * Erhoeht {@code teilnehmer_version} <b>und</b> {@code kontingent_version} aller

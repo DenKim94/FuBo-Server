@@ -157,28 +157,125 @@ class TeamGeneratorTests {
     }
 
     /**
-     * Eine Absage oeffnet das Kontingent <b>nicht</b> (A15, Aenderung vom 22.10.2026).
+     * Eine Absage <b>aus der Besetzung</b> oeffnet das Kontingent (A15, Regel vom 28.11.2026).
      *
-     * <p>Wer absagt, verkleinert den Kreis und liefert keinen Grund fuer einen weiteren Lauf.
-     * Die Absage erhoeht {@code teilnehmer_version} (die Einteilung veraltet), aber nicht
-     * {@code kontingent_version}, die im Schluessel des Kontingents steht. Frueher teilten sich
-     * beide Aufgaben einen Zaehler, und jede Absage verschaffte allen einen weiteren Lauf.
+     * <p>Acht Zusagen bei {@code maxTeilnehmer = 22}: Alle stehen in der Besetzung. Faellt einer
+     * weg, ist der Kreis der Eingeteilten ein anderer, und die bisherige Einteilung passt nicht
+     * mehr. Beide Zaehler steigen; die Einzelansicht zeigt das volle Kontingent, und der Lauf
+     * gelingt. Vom 22.10. bis zum 28.11.2026 blieb das Kontingent hier zu.
      */
     @Test
-    void eineAbsageOeffnetDasKontingentNicht() throws Exception {
+    void eineAbsageAusDerBesetzungOeffnetDasKontingent() throws Exception {
         Long terminId = terminMitZusagen(8);
+        String token = spielerSitzung(0);
+
+        generieren(token, terminId).andExpect(status().isCreated());
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 0);
+        int kontingentVorher = kontingentVersion(terminId);
+        int teilnehmerVorher = teilnehmerVersion(terminId);
+
+        rueckmeldung(spielerSitzung(7), terminId, false).andExpect(status().isNoContent());
+
+        assertThat(kontingentVersion(terminId)).isEqualTo(kontingentVorher + 1);
+        assertThat(teilnehmerVersion(terminId)).isEqualTo(teilnehmerVorher + 1);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 1);
+        generieren(token, terminId).andExpect(status().isCreated());
+    }
+
+    /**
+     * Die Absage einer <b>wartenden</b> Zusage oeffnet das Kontingent nicht (28.11.2026).
+     *
+     * <p>Neun Zusagen bei {@code maxTeilnehmer = 8}: Der Neunte wartet. Sagt er ab, bleibt die
+     * Besetzung dieselbe - die Einteilung veraltet trotzdem ({@code teilnehmer_version}), denn
+     * der Kreis der Zusagen ist ein anderer. Gegenprobe zum Fall davor: Ohne die Positionsregel
+     * oeffnete jede Absage, und dieser Fall schluege an.
+     */
+    @Test
+    void eineAbsageAusDerWarteschlangeOeffnetDasKontingentNicht() throws Exception {
+        maxTeilnehmerSetzen(8);
+        Long terminId = terminMitZusagen(9);   // Spieler 8 meldet sich zuletzt - Platz 9, wartet
         String token = spielerSitzung(0);
 
         generieren(token, terminId).andExpect(status().isCreated());
         int kontingentVorher = kontingentVersion(terminId);
         int teilnehmerVorher = teilnehmerVersion(terminId);
 
-        rueckmeldung(spielerSitzung(7), terminId, false).andExpect(status().isNoContent());
+        rueckmeldung(spielerSitzung(8), terminId, false).andExpect(status().isNoContent());
 
         assertThat(kontingentVersion(terminId)).isEqualTo(kontingentVorher);
         assertThat(teilnehmerVersion(terminId)).isEqualTo(teilnehmerVorher + 1);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 0);
         assertThat(fehlercode(generieren(token, terminId).andExpect(status().isConflict())))
                 .isEqualTo("KONTINGENT_ERSCHOEPFT");
+    }
+
+    /**
+     * Sagt jemand aus der Besetzung ab, rueckt ein Wartender nach - das Kontingent oeffnet sich,
+     * die Einteilung gilt als veraltet, und der naechste Lauf teilt den Nachruecker ein.
+     *
+     * <p>Das ist der Grund fuer die Regel vom 28.11.2026: Vorher war die Einteilung veraltet,
+     * der Nachruecker stand in keinem Team, und niemand konnte neu generieren.
+     */
+    @Test
+    void einNachrueckerOeffnetDasKontingentUndLaesstDieEinteilungVeralten() throws Exception {
+        maxTeilnehmerSetzen(8);
+        Long terminId = terminMitZusagen(9);   // Spieler 8 wartet auf Platz 9
+        String token = spielerSitzung(0);
+        Map<String, Object> erste = alsKarte(
+                generieren(token, terminId).andExpect(status().isCreated()));
+        assertThat(alleNamen(erste)).doesNotContain(spielerName(8));
+
+        rueckmeldung(spielerSitzung(3), terminId, false).andExpect(status().isNoContent());
+
+        assertThat(teams(einzeln(token, terminId))).containsEntry("veraltet", true);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 1);
+        Map<String, Object> neue = alsKarte(
+                generieren(token, terminId).andExpect(status().isCreated()));
+        assertThat(alleNamen(neue)).hasSize(8)
+                .contains(spielerName(8))
+                .doesNotContain(spielerName(3));
+    }
+
+    /**
+     * Die Absage des Admins fuer einen Gast aus der Besetzung oeffnet das Kontingent - der
+     * gemeldete Fall vom 28.11.2026.
+     *
+     * <p>Acht Spieler und ein Gast haben zugesagt, die Teams sind eingeteilt, der Admin sagt
+     * fuer den Gast ab. Bis dahin zeigte der Client "veraltet", und {@code uebrig} blieb
+     * {@code 0}.
+     */
+    @Test
+    void eineGastAbsageAusDerBesetzungOeffnetDasKontingent() throws Exception {
+        Long terminId = terminMitZusagen(8);
+        gastZusageAnlegen(terminId, "Testgast Besetzung", "MITTEL", 1);
+        String token = spielerSitzung(0);
+        generieren(token, terminId).andExpect(status().isCreated());
+        int kontingentVorher = kontingentVersion(terminId);
+
+        gastAbsagen(terminId, "Testgast Besetzung").andExpect(status().isNoContent());
+
+        assertThat(kontingentVersion(terminId)).isEqualTo(kontingentVorher + 1);
+        assertThat(teams(einzeln(token, terminId))).containsEntry("veraltet", true);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 1);
+        generieren(token, terminId).andExpect(status().isCreated());
+    }
+
+    /** Wartete der Gast, bleibt das Kontingent auch bei der Absage durch den Admin zu. */
+    @Test
+    void eineGastAbsageAusDerWarteschlangeOeffnetDasKontingentNicht() throws Exception {
+        maxTeilnehmerSetzen(8);
+        Long terminId = terminMitZusagen(8);
+        gastZusageAnlegen(terminId, "Testgast Wartend", "MITTEL", 0);   // zuletzt - Platz 9
+        String token = spielerSitzung(0);
+        generieren(token, terminId).andExpect(status().isCreated());
+        int kontingentVorher = kontingentVersion(terminId);
+        int teilnehmerVorher = teilnehmerVersion(terminId);
+
+        gastAbsagen(terminId, "Testgast Wartend").andExpect(status().isNoContent());
+
+        assertThat(kontingentVersion(terminId)).isEqualTo(kontingentVorher);
+        assertThat(teilnehmerVersion(terminId)).isEqualTo(teilnehmerVorher + 1);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 1, 0);
     }
 
     /**
@@ -200,21 +297,24 @@ class TeamGeneratorTests {
     }
 
     /**
-     * Eine Zusage nach einer Absage zaehlt als neue Zusage - die Absage selbst nicht.
+     * Eine Zusage nach einer Absage zaehlt als neue Zusage.
      *
-     * <p>Beide Schritte in einem Fall, weil erst ihr Zusammenspiel den Unterschied zeigt: Nach
-     * der Absage bleibt das Kontingent zu, nach der erneuten Zusage ist es offen.
+     * <p>Beide Schritte in einem Fall, weil erst ihr Zusammenspiel den Unterschied zeigt. Der
+     * Absagende <b>wartet</b> (Platz 9 bei acht Plaetzen) - sonst oeffnete schon die Absage das
+     * Kontingent (28.11.2026), und der Fall bewiese ueber die erneute Zusage nichts. Nach der
+     * Absage bleibt das Kontingent zu, nach der erneuten Zusage ist es offen.
      */
     @Test
     void eineZusageNachEinerAbsageOeffnetDasKontingent() throws Exception {
-        Long terminId = terminMitZusagen(8);
+        maxTeilnehmerSetzen(8);
+        Long terminId = terminMitZusagen(9);   // Spieler 8 wartet auf Platz 9
         String token = spielerSitzung(0);
 
         generieren(token, terminId).andExpect(status().isCreated());
-        rueckmeldung(spielerSitzung(7), terminId, false).andExpect(status().isNoContent());
+        rueckmeldung(spielerSitzung(8), terminId, false).andExpect(status().isNoContent());
         generieren(token, terminId).andExpect(status().isConflict());
 
-        rueckmeldung(spielerSitzung(7), terminId, true).andExpect(status().isNoContent());
+        rueckmeldung(spielerSitzung(8), terminId, true).andExpect(status().isNoContent());
 
         generieren(token, terminId).andExpect(status().isCreated());
     }
@@ -752,10 +852,11 @@ class TeamGeneratorTests {
     }
 
     /**
-     * Auch eine Absage laesst die Einteilung veralten, obwohl sie das Kontingent nicht oeffnet.
+     * Auch eine Absage laesst die Einteilung veralten.
      *
      * <p>Das Kennzeichen haengt an {@code teilnehmer_version}: Der Kreis ist ein anderer, und
-     * jemand hat die Aufstellung vielleicht schon vorgelesen.
+     * jemand hat die Aufstellung vielleicht schon vorgelesen. Das gilt fuer jede Absage, auch
+     * die eines Wartenden ({@link #eineAbsageAusDerWarteschlangeOeffnetDasKontingentNicht}).
      */
     @Test
     void eineAbsageLaesstDieEinteilungVeralten() throws Exception {
@@ -770,9 +871,10 @@ class TeamGeneratorTests {
     /**
      * Auch die Absage des Admins fuer einen Gast laesst die Einteilung veralten (24.10.2026).
      *
-     * <p>Wie bei der eigenen Absage steigt nur {@code teilnehmer_version}: Der Kreis ist ein
-     * anderer, das Kontingent bleibt zu. Der Gast steht in der aktuellen Einteilung; ohne die
-     * Absage waere sie weiter gueltig.
+     * <p>Wie bei der eigenen Absage steigt {@code teilnehmer_version}: Der Kreis ist ein anderer.
+     * Der Gast steht in der aktuellen Einteilung; ohne die Absage waere sie weiter gueltig. Das
+     * Kontingent pruefen {@link #eineGastAbsageAusDerBesetzungOeffnetDasKontingent} und
+     * {@link #eineGastAbsageAusDerWarteschlangeOeffnetDasKontingentNicht}.
      */
     @Test
     void eineGastAbsageLaesstDieEinteilungVeralten() throws Exception {
@@ -781,12 +883,7 @@ class TeamGeneratorTests {
         generieren(spielerSitzung(0), terminId).andExpect(status().isCreated());
         assertThat(teams(einzeln(spielerSitzung(0), terminId))).containsEntry("veraltet", false);
 
-        mockMvc.perform(post("/api/v1/admin/teilnahme/gast-absagen")
-                        .cookie(new Cookie(COOKIE, adminSitzung()))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"terminId\":%d,\"gastName\":\"Testgast Veraltet\"}"
-                                .formatted(terminId)))
-                .andExpect(status().isNoContent());
+        gastAbsagen(terminId, "Testgast Veraltet").andExpect(status().isNoContent());
 
         assertThat(teams(einzeln(spielerSitzung(0), terminId))).containsEntry("veraltet", true);
     }
@@ -910,21 +1007,38 @@ class TeamGeneratorTests {
     }
 
     /**
-     * Die Absage eines Dritten aendert nichts (Zusicherung 4).
+     * Die Absage eines wartenden Dritten aendert nichts (Zusicherung 4, Regel vom 28.11.2026).
      *
-     * <p>Der Fall ist das Gegenstueck zu {@code eineAbsageOeffnetDasKontingentNicht}: Dort
-     * prueft der Lauf, hier die Anzeige - beide muessen dasselbe sagen.
+     * <p>Der Fall ist das Gegenstueck zu
+     * {@link #eineAbsageAusDerWarteschlangeOeffnetDasKontingentNicht}: Dort prueft der Lauf,
+     * hier die Anzeige - beide muessen dasselbe sagen. Mit {@code anzTeamGenerator = 2} steht
+     * {@code uebrig} zwischen {@code 0} und {@code erlaubt}; ein Zuruecksetzen faellt dann auf.
      */
     @Test
-    void eineAbsageAendertDasRestkontingentNicht() throws Exception {
+    void eineAbsageAusDerWarteschlangeAendertDasRestkontingentNicht() throws Exception {
+        anzTeamGeneratorSetzen(2);
+        maxTeilnehmerSetzen(8);
+        Long terminId = terminMitZusagen(9);   // Spieler 8 wartet auf Platz 9
+        String token = spielerSitzung(0);
+        generieren(token, terminId).andExpect(status().isCreated());
+
+        rueckmeldung(spielerSitzung(8), terminId, false).andExpect(status().isNoContent());
+
+        erwarteKontingent(kontingentGenerierung(token, terminId), 2, 1);
+    }
+
+    /** Die Absage eines Dritten aus der Besetzung oeffnet das Kontingent wieder ganz (28.11.2026). */
+    @Test
+    void eineAbsageAusDerBesetzungSetztDasRestkontingentZurueck() throws Exception {
         anzTeamGeneratorSetzen(2);
         Long terminId = terminMitZusagen(8);
         String token = spielerSitzung(0);
         generieren(token, terminId).andExpect(status().isCreated());
+        erwarteKontingent(kontingentGenerierung(token, terminId), 2, 1);
 
         rueckmeldung(spielerSitzung(7), terminId, false).andExpect(status().isNoContent());
 
-        erwarteKontingent(kontingentGenerierung(token, terminId), 2, 1);
+        erwarteKontingent(kontingentGenerierung(token, terminId), 2, 2);
     }
 
     /** Die neue Zusage eines Dritten oeffnet das Kontingent wieder ganz (Zusicherung 4). */
@@ -1205,6 +1319,14 @@ class TeamGeneratorTests {
                 .cookie(new Cookie(COOKIE, token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"terminId\":%d,\"zusage\":%b}".formatted(terminId, zusage)));
+    }
+
+    /** Die Absage des Admins fuer einen Gast, ueber den echten Endpunkt. */
+    private ResultActions gastAbsagen(Long terminId, String gastName) throws Exception {
+        return mockMvc.perform(post("/api/v1/admin/teilnahme/gast-absagen")
+                .cookie(new Cookie(COOKIE, adminSitzung()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"terminId\":%d,\"gastName\":\"%s\"}".formatted(terminId, gastName)));
     }
 
     private Map<String, Object> einzeln(String token, Long terminId) throws Exception {

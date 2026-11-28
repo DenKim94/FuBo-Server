@@ -16,16 +16,20 @@ import java.util.Optional;
  *
  * <h2>Zurueckgesetzt wird nie</h2>
  * {@code kontingent_version} steht im Schluessel. Steigt der Zaehler - jemand sagt <b>neu</b>
- * zu, eine Gast-Stufe oder ein Skillwert aendert sich -, passt keine bestehende Zeile mehr,
+ * zu, jemand sagt <b>aus der Besetzung</b> ab, eine Gast-Stufe oder ein Skillwert aendert
+ * sich -, passt keine bestehende Zeile mehr,
  * und der naechste {@code INSERT} legt eine neue mit {@code anzahl = 1} an. <b>Kein
  * Loeschjob, keine Aufraeumlogik, kein Wettlauf.</b> Preis ist bis zu eine Zeile je Nutzer
  * und Oeffnung des Kontingents; bei 22 Teilnehmern und 30 Aenderungen sind das 660 Zeilen je
  * Spieltag, und {@code ON DELETE CASCADE} am Termin raeumt sie mit ihm ab.
  *
- * <p><b>Eine Absage steht nicht im Schluessel</b> (Ergaenzung vom 22.10.2026). Sie steigert
- * {@code teilnehmer_version}, nicht {@code kontingent_version}: Wer absagt, verkleinert den
- * Kreis und liefert nichts, das eine weitere Einteilung rechtfertigte. Frueher stand hier
- * {@code teilnehmer_version}, und jede Absage verschaffte allen anderen einen weiteren Lauf.
+ * <p><b>Im Schluessel steht die Besetzung, nicht jede Teilnehmeraenderung</b> (Ergaenzung vom
+ * 22.10.2026, geschaerft am 28.11.2026). Bis zum 22.10.2026 stand hier
+ * {@code teilnehmer_version}, und jede Absage - auch die eines Wartenden - verschaffte allen
+ * anderen einen weiteren Lauf. Danach oeffnete keine Absage mehr, auch nicht die eines
+ * Eingeteilten, dessen Platz ein Nachruecker einnimmt. Seit dem 28.11.2026 oeffnet eine
+ * Absage genau dann, wenn die Zusage in der Besetzung stand (Position bis
+ * {@code maxTeilnehmer}); die eines Wartenden steigert nur {@code teilnehmer_version}.
  *
  * <h2>Der manuelle Lauf des Admins kommt hier nie an</h2>
  * A24 kostet kein Kontingent (0.6, Punkt 7): A15 zaehlt je <i>Termin</i> und

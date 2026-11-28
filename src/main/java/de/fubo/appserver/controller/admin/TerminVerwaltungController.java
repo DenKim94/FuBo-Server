@@ -214,8 +214,9 @@ public class TerminVerwaltungController {
      *
      * <p><b>Wiederholbar:</b> Ist die Teilnahme schon eine Absage, antwortet der Endpunkt
      * {@code 204} und aendert nichts - kein Zaehlerstand, kein Protokolleintrag. Gastsitzung
-     * und Gastplatz bleiben unberuehrt. Der Vorgang erhoeht nur die {@code teilnehmerVersion}
-     * des Termins und oeffnet das Generierungskontingent nicht (Regel vom 22.10.2026).
+     * und Gastplatz bleiben unberuehrt. Der Vorgang erhoeht die {@code teilnehmerVersion} des
+     * Termins und oeffnet das Generierungskontingent, wenn der Gast in der Besetzung stand
+     * (Regel vom 28.11.2026); wartete er, bleibt es zu.
      *
      * @param anfrage Termin und Gastname
      * @param request fuer die Ermittlung der Client-IP
